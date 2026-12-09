@@ -8,12 +8,12 @@
 
 Organize, transfer, preview, stream, sync, and share the files you keep in Saved Messages and Telegram channels—on Windows, macOS, Linux, Android, and Google TV.
 
-[![Latest release](https://img.shields.io/github/v/release/wkazisan/Telegram-Drive?display_name=tag&sort=semver)](https://github.com/wkazisan/Telegram-Drive/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)](https://github.com/wkazisan/Telegram-Drive/releases)
-[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/wkazisan/Telegram-Drive/total?style=flat)](https://github.com/wkazisan/Telegram-Drive/releases)
-[![Release](https://github.com/wkazisan/Telegram-Drive/actions/workflows/release.yml/badge.svg)](https://github.com/wkazisan/Telegram-Drive/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/wkazisan/TeleStore?display_name=tag&sort=semver)](https://github.com/wkazisan/TeleStore/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)](https://github.com/wkazisan/TeleStore/releases)
+[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/wkazisan/TeleStore/total?style=flat)](https://github.com/wkazisan/TeleStore/releases)
+[![Release](https://github.com/wkazisan/TeleStore/actions/workflows/release.yml/badge.svg)](https://github.com/wkazisan/TeleStore/actions/workflows/release.yml)
 
-[Download TeleStore for Windows](https://github.com/wkazisan/Telegram-Drive/releases/latest) · [Changelog](CHANGELOG.md)
+[Download TeleStore for Windows](https://github.com/wkazisan/TeleStore/releases/latest) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -60,7 +60,7 @@ TeleStore **4.2.1** is built from this fork for Windows. macOS, Linux, and Andro
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| **Windows x64** | [Installer](https://github.com/wkazisan/Telegram-Drive/releases/download/dev-4.2.1-telestore-1/TeleStore_4.2.1_x64-setup.exe) | Includes the required Microsoft Visual C++ runtime setup |
+| **Windows x64** | [Installer](https://github.com/wkazisan/TeleStore/releases/download/dev-4.2.1-telestore-1/TeleStore_4.2.1_x64-setup.exe) | Includes the required Microsoft Visual C++ runtime setup |
 
 The new desktop workspace adds collections, saved searches, a media timeline, Continue Watching, offline trip packs, transfer activity, storage controls, cleanup, and sync previews.
 
@@ -333,7 +333,7 @@ Common requirements:
 ### Install and run
 
 ```bash
-git clone https://github.com/wkazisan/Telegram-Drive.git
+git clone https://github.com/wkazisan/TeleStore.git
 cd Telegram-Drive/app
 npm ci
 npm run tauri dev
@@ -370,8 +370,8 @@ The application is built with Tauri 2, Rust, React 19, TypeScript, Tailwind CSS 
 
 ## Support and community
 
-- Report reproducible, non-sensitive problems through [GitHub Issues](https://github.com/wkazisan/Telegram-Drive/issues).
-- Use [GitHub Discussions](https://github.com/wkazisan/Telegram-Drive/discussions) for questions, ideas, and general feedback.
+- Report reproducible, non-sensitive problems through [GitHub Issues](https://github.com/wkazisan/TeleStore/issues).
+- Use [GitHub Discussions](https://github.com/wkazisan/TeleStore/discussions) for questions, ideas, and general feedback.
 - Never include Telegram credentials, session data, payment identifiers, recovery codes, encryption keys, private filenames, or file contents in a public report.
 - For a sensitive security report, follow the private-disclosure guidance in the [Security Policy](SECURITY.md).
 

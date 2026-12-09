@@ -5,7 +5,7 @@ export interface InstallationInfo {
     packageManager: 'pacman' | null;
 }
 
-export const RELEASES_URL = 'https://github.com/wkazisan/Telegram-Drive/releases/latest';
+export const RELEASES_URL = 'https://github.com/wkazisan/TeleStore/releases/latest';
 
 const SELF_MANAGED_INSTALLATION: InstallationInfo = {
     managedByPackageManager: false,

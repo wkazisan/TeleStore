@@ -15,8 +15,8 @@ export function SupporterSettingsSection() {
   const [checkoutPending, setCheckoutPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState('');
-  const termsUrl = status.terms_url ?? 'https://github.com/wkazisan/Telegram-Drive/blob/main/SUPPORTER_TERMS.md';
-  const supportUrl = 'https://github.com/wkazisan/Telegram-Drive/issues/new/choose';
+  const termsUrl = status.terms_url ?? 'https://github.com/wkazisan/TeleStore/blob/main/SUPPORTER_TERMS.md';
+  const supportUrl = 'https://github.com/wkazisan/TeleStore/issues/new/choose';
   const canPurchase = shouldOfferNewSupporterPurchase(status) && !status.checkout_pending;
   const canRefresh = ['active', 'needs_refresh', 'expired'].includes(status.state);
   const canRestore = !status.ad_free && !['loading', 'unavailable', 'revoked'].includes(status.state);

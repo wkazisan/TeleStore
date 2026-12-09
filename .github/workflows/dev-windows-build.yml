@@ -61,6 +61,7 @@ jobs:
           Write-Output "::add-mask::$privateKey"
           "TAURI_SIGNING_PRIVATE_KEY=$privateKey" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          
       - name: Build the Windows installer
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:

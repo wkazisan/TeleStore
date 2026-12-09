@@ -38,6 +38,14 @@ jobs:
         shell: pwsh
         run: ./app/scripts/prepare-windows-runtime.ps1
 
+      - name: Disable updater signing for the dev build
+        shell: pwsh
+        run: |
+          $configPath = 'app/src-tauri/tauri.conf.json'
+          $config = Get-Content $configPath -Raw | ConvertFrom-Json
+          $config.plugins.updater.PSObject.Properties.Remove('pubkey')
+          $config | ConvertTo-Json -Depth 20 | Set-Content $configPath -Encoding utf8
+
       - name: Build the Windows installer
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:

@@ -137,6 +137,8 @@
     "desktop_behavior": "डेस्कटॉप व्यवहार",
     "desktop_background_mode": "विंडो बंद होने के बाद भी चालू रखें",
     "desktop_background_mode_desc": "TeleStore को स्पष्ट रूप से बंद करने तक ट्रे से ट्रांसफ़र जारी रखें।",
+    "desktop_autostart": "Windows के साथ प्रारंभ करें",
+    "desktop_autostart_desc": "Windows प्रारंभ होने पर TeleStore स्वचालित रूप से प्रारंभ करें।",
     "desktop_background_hint": "TeleStore सिस्टम ट्रे में चलता रहा। इसे रोकने के लिए ट्रे से बाहर निकलें चुनें।",
     "desktop_notifications": "डेस्कटॉप सूचनाएँ",
     "desktop_notifications_desc": "ट्रांसफ़र गतिविधि के लिए निजी सिस्टम अलर्ट पाएँ।",

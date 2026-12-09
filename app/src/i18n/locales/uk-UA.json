@@ -169,6 +169,8 @@
     "desktop_behavior": "Поведінка програми",
     "desktop_background_mode": "Продовжувати роботу після закриття вікна",
     "desktop_background_mode_desc": "Продовжувати передачі в системному треї до явного виходу з TeleStore.",
+    "desktop_autostart": "Запускати разом із Windows",
+    "desktop_autostart_desc": "Автоматично запускати TeleStore під час запуску Windows.",
     "desktop_background_hint": "TeleStore продовжив роботу в системному треї. Щоб зупинити його, виберіть Вихід у треї.",
     "desktop_notifications": "Сповіщення робочого столу",
     "desktop_notifications_desc": "Отримувати приватні системні сповіщення про передачі.",

@@ -169,6 +169,8 @@
     "desktop_behavior": "Desktop Behavior",
     "desktop_background_mode": "Keep running after the window closes",
     "desktop_background_mode_desc": "Continue transfers in the tray until you explicitly quit TeleStore.",
+    "desktop_autostart": "Start with Windows",
+    "desktop_autostart_desc": "Launch TeleStore automatically when Windows starts.",
     "desktop_background_hint": "TeleStore kept running in the system tray. Use Quit from the tray to stop it.",
     "desktop_notifications": "Desktop notifications",
     "desktop_notifications_desc": "Receive private system alerts for transfer activity.",

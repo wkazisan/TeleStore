@@ -169,6 +169,8 @@
     "desktop_behavior": "Działanie aplikacji komputerowej",
     "desktop_background_mode": "Działaj dalej po zamknięciu okna",
     "desktop_background_mode_desc": "Kontynuuj transfery w zasobniku, dopóki TeleStore nie zostanie wyraźnie zamknięty.",
+    "desktop_autostart": "Uruchamiaj wraz z systemem Windows",
+    "desktop_autostart_desc": "Uruchamiaj TeleStore automatycznie podczas startu systemu Windows.",
     "desktop_background_hint": "TeleStore nadal działał w zasobniku. Użyj opcji Zakończ w zasobniku, aby go zatrzymać.",
     "desktop_notifications": "Powiadomienia na pulpicie",
     "desktop_notifications_desc": "Otrzymuj prywatne alerty systemowe o aktywności transferów.",

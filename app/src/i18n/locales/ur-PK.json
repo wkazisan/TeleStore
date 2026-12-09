@@ -169,6 +169,8 @@
     "desktop_behavior": "ڈیسک ٹاپ طرز عمل",
     "desktop_background_mode": "ونڈو بند ہونے کے بعد بھی چلتا رہے",
     "desktop_background_mode_desc": "TeleStore کو واضح طور پر بند کرنے تک سسٹم ٹرے سے منتقلی جاری رکھیں۔",
+    "desktop_autostart": "Windows کے ساتھ شروع کریں",
+    "desktop_autostart_desc": "Windows شروع ہونے پر TeleStore خودکار طور پر شروع کریں۔",
     "desktop_background_hint": "TeleStore سسٹم ٹرے میں چلتا رہا۔ روکنے کے لیے ٹرے سے باہر نکلیں منتخب کریں۔",
     "desktop_notifications": "ڈیسک ٹاپ اطلاعات",
     "desktop_notifications_desc": "منتقلی کی سرگرمی کے لیے نجی سسٹم انتباہات حاصل کریں۔",

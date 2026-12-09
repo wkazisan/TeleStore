@@ -169,6 +169,8 @@
     "desktop_behavior": "Tingkah laku desktop",
     "desktop_background_mode": "Terus berjalan selepas tetingkap ditutup",
     "desktop_background_mode_desc": "Teruskan pemindahan dari dulang sistem sehingga TeleStore ditutup secara jelas.",
+    "desktop_autostart": "Mulakan dengan Windows",
+    "desktop_autostart_desc": "Lancarkan TeleStore secara automatik apabila Windows dimulakan.",
     "desktop_background_hint": "TeleStore terus berjalan dalam dulang sistem. Gunakan Keluar dari dulang untuk menghentikannya.",
     "desktop_notifications": "Pemberitahuan desktop",
     "desktop_notifications_desc": "Terima amaran sistem peribadi untuk aktiviti pemindahan.",

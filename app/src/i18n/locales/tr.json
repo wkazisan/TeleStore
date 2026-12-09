@@ -137,6 +137,8 @@
     "desktop_behavior": "Masaüstü davranışı",
     "desktop_background_mode": "Pencere kapandıktan sonra çalışmaya devam et",
     "desktop_background_mode_desc": "TeleStore açıkça kapatılana kadar aktarımları sistem tepsisinde sürdür.",
+    "desktop_autostart": "Windows ile başlat",
+    "desktop_autostart_desc": "Windows başladığında TeleStore'u otomatik olarak başlat.",
     "desktop_background_hint": "TeleStore sistem tepsisinde çalışmaya devam etti. Durdurmak için tepsiden Çık seçeneğini kullanın.",
     "desktop_notifications": "Masaüstü bildirimleri",
     "desktop_notifications_desc": "Aktarım etkinliği için özel sistem uyarıları alın.",

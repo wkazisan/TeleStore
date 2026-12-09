@@ -137,6 +137,8 @@
     "desktop_behavior": "Desktop-Verhalten",
     "desktop_background_mode": "Nach dem Schließen des Fensters weiterlaufen",
     "desktop_background_mode_desc": "Übertragungen im Infobereich fortsetzen, bis TeleStore ausdrücklich beendet wird.",
+    "desktop_autostart": "Mit Windows starten",
+    "desktop_autostart_desc": "TeleStore beim Start von Windows automatisch starten.",
     "desktop_background_hint": "TeleStore lief im Infobereich weiter. Verwende dort Beenden, um es zu stoppen.",
     "desktop_notifications": "Desktop-Benachrichtigungen",
     "desktop_notifications_desc": "Private Systemhinweise zu Übertragungsaktivitäten erhalten.",

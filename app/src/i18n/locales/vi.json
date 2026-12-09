@@ -169,6 +169,8 @@
     "desktop_behavior": "Hoạt động trên máy tính",
     "desktop_background_mode": "Tiếp tục chạy sau khi đóng cửa sổ",
     "desktop_background_mode_desc": "Tiếp tục truyền từ khay hệ thống cho đến khi bạn thoát TeleStore.",
+    "desktop_autostart": "Khởi động cùng Windows",
+    "desktop_autostart_desc": "Tự động khởi chạy TeleStore khi Windows khởi động.",
     "desktop_background_hint": "TeleStore vẫn chạy trong khay hệ thống. Dùng Thoát từ khay để dừng ứng dụng.",
     "desktop_notifications": "Thông báo trên máy tính",
     "desktop_notifications_desc": "Nhận cảnh báo hệ thống riêng tư về hoạt động truyền tệp.",

@@ -169,6 +169,8 @@
     "desktop_behavior": "Comportamento desktop",
     "desktop_background_mode": "Continua dopo la chiusura della finestra",
     "desktop_background_mode_desc": "Continua i trasferimenti nell’area di notifica finché TeleStore non viene chiuso esplicitamente.",
+    "desktop_autostart": "Avvia con Windows",
+    "desktop_autostart_desc": "Avvia TeleStore automaticamente all'avvio di Windows.",
     "desktop_background_hint": "TeleStore è rimasto attivo nell’area di notifica. Usa Esci da lì per arrestarlo.",
     "desktop_notifications": "Notifiche desktop",
     "desktop_notifications_desc": "Ricevi avvisi di sistema privati sull’attività dei trasferimenti.",

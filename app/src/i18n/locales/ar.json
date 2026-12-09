@@ -137,6 +137,8 @@
     "desktop_behavior": "سلوك سطح المكتب",
     "desktop_background_mode": "متابعة التشغيل بعد إغلاق النافذة",
     "desktop_background_mode_desc": "متابعة عمليات النقل من شريط النظام حتى إنهاء TeleStore صراحةً.",
+    "desktop_autostart": "البدء مع Windows",
+    "desktop_autostart_desc": "تشغيل TeleStore تلقائيًا عند بدء Windows.",
     "desktop_background_hint": "استمر TeleStore في العمل من شريط النظام. استخدم إنهاء من الشريط لإيقافه.",
     "desktop_notifications": "إشعارات سطح المكتب",
     "desktop_notifications_desc": "تلقي تنبيهات نظام خاصة حول نشاط النقل.",

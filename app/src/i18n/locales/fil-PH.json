@@ -169,6 +169,8 @@
     "desktop_behavior": "Gawi sa desktop",
     "desktop_background_mode": "Patuloy na tumakbo kapag isinara ang window",
     "desktop_background_mode_desc": "Ipagpatuloy ang mga paglilipat sa system tray hanggang tahasang ihinto ang TeleStore.",
+    "desktop_autostart": "Simulan sa Windows",
+    "desktop_autostart_desc": "Awtomatikong ilunsad ang TeleStore kapag nagsimula ang Windows.",
     "desktop_background_hint": "Patuloy na tumakbo ang TeleStore sa system tray. Gamitin ang Quit sa tray para ihinto ito.",
     "desktop_notifications": "Mga notification sa desktop",
     "desktop_notifications_desc": "Tumanggap ng pribadong alerto ng system para sa mga paglilipat.",

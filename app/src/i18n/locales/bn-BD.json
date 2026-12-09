@@ -169,6 +169,8 @@
     "desktop_behavior": "ডেস্কটপ আচরণ",
     "desktop_background_mode": "উইন্ডো বন্ধের পরও চালু রাখুন",
     "desktop_background_mode_desc": "TeleStore বন্ধ না করা পর্যন্ত ট্রে থেকে স্থানান্তর চালিয়ে যান।",
+    "desktop_autostart": "Windows চালুর সাথে শুরু করুন",
+    "desktop_autostart_desc": "Windows চালু হলে TeleStore স্বয়ংক্রিয়ভাবে চালু হবে।",
     "desktop_background_hint": "TeleStore সিস্টেম ট্রেতে চালু ছিল। বন্ধ করতে ট্রে থেকে প্রস্থান ব্যবহার করুন।",
     "desktop_notifications": "ডেস্কটপ বিজ্ঞপ্তি",
     "desktop_notifications_desc": "স্থানান্তর কার্যকলাপের জন্য ব্যক্তিগত সিস্টেম সতর্কতা পান।",

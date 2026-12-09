@@ -137,6 +137,8 @@
     "desktop_behavior": "Perilaku desktop",
     "desktop_background_mode": "Tetap berjalan setelah jendela ditutup",
     "desktop_background_mode_desc": "Lanjutkan transfer dari baki sistem sampai TeleStore ditutup secara eksplisit.",
+    "desktop_autostart": "Mulai bersama Windows",
+    "desktop_autostart_desc": "Luncurkan TeleStore secara otomatis saat Windows dimulai.",
     "desktop_background_hint": "TeleStore tetap berjalan di baki sistem. Gunakan Keluar dari baki untuk menghentikannya.",
     "desktop_notifications": "Notifikasi desktop",
     "desktop_notifications_desc": "Terima peringatan sistem privat untuk aktivitas transfer.",

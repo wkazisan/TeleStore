@@ -169,6 +169,8 @@
     "desktop_behavior": "رفتار دسکتاپ",
     "desktop_background_mode": "ادامه اجرا پس از بستن پنجره",
     "desktop_background_mode_desc": "انتقال‌ها تا خروج صریح از TeleStore در نوار سیستم ادامه می‌یابند.",
+    "desktop_autostart": "شروع با Windows",
+    "desktop_autostart_desc": "راه‌اندازی خودکار TeleStore هنگام شروع Windows.",
     "desktop_background_hint": "TeleStore در نوار سیستم به کار ادامه داد. برای توقف از گزینه خروج استفاده کنید.",
     "desktop_notifications": "اعلان‌های دسکتاپ",
     "desktop_notifications_desc": "هشدارهای خصوصی سیستم را برای فعالیت انتقال دریافت کنید.",

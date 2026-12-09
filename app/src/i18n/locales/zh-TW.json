@@ -169,6 +169,8 @@
     "desktop_behavior": "桌面行為",
     "desktop_background_mode": "關閉視窗後繼續執行",
     "desktop_background_mode_desc": "在系統匣中繼續傳輸，直到明確結束 TeleStore。",
+    "desktop_autostart": "隨 Windows 啟動",
+    "desktop_autostart_desc": "在 Windows 啟動時自動啟動 TeleStore。",
     "desktop_background_hint": "TeleStore 已在系統匣中繼續執行。請從系統匣選擇結束以停止它。",
     "desktop_notifications": "桌面通知",
     "desktop_notifications_desc": "接收重視隱私的傳輸活動系統提醒。",

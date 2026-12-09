@@ -137,6 +137,8 @@
     "desktop_behavior": "Comportamiento de escritorio",
     "desktop_background_mode": "Seguir ejecutándose al cerrar la ventana",
     "desktop_background_mode_desc": "Continúa las transferencias desde la bandeja hasta que cierres TeleStore expresamente.",
+    "desktop_autostart": "Iniciar con Windows",
+    "desktop_autostart_desc": "Iniciar TeleStore automáticamente cuando se inicie Windows.",
     "desktop_background_hint": "TeleStore siguió ejecutándose en la bandeja. Usa Salir desde allí para detenerlo.",
     "desktop_notifications": "Notificaciones de escritorio",
     "desktop_notifications_desc": "Recibe avisos privados del sistema sobre las transferencias.",

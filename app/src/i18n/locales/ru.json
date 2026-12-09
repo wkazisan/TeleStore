@@ -137,6 +137,8 @@
     "desktop_behavior": "Поведение приложения",
     "desktop_background_mode": "Продолжать работу после закрытия окна",
     "desktop_background_mode_desc": "Продолжать передачи в системном трее до явного выхода из TeleStore.",
+    "desktop_autostart": "Запускать вместе с Windows",
+    "desktop_autostart_desc": "Автоматически запускать TeleStore при запуске Windows.",
     "desktop_background_hint": "TeleStore продолжил работу в системном трее. Чтобы остановить его, выберите Выход в трее.",
     "desktop_notifications": "Уведомления рабочего стола",
     "desktop_notifications_desc": "Получать конфиденциальные системные уведомления о передачах.",

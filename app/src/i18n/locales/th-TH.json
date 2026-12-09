@@ -169,6 +169,8 @@
     "desktop_behavior": "การทำงานบนเดสก์ท็อป",
     "desktop_background_mode": "ทำงานต่อหลังปิดหน้าต่าง",
     "desktop_background_mode_desc": "โอนไฟล์ต่อจากถาดระบบจนกว่าจะออกจาก TeleStore อย่างชัดเจน",
+    "desktop_autostart": "เริ่มพร้อมกับ Windows",
+    "desktop_autostart_desc": "เปิด TeleStore โดยอัตโนมัติเมื่อ Windows เริ่มทำงาน",
     "desktop_background_hint": "TeleStore ยังคงทำงานในถาดระบบ เลือกออกจากถาดเพื่อหยุดการทำงาน",
     "desktop_notifications": "การแจ้งเตือนเดสก์ท็อป",
     "desktop_notifications_desc": "รับการแจ้งเตือนระบบแบบเป็นส่วนตัวเกี่ยวกับการโอนไฟล์",

@@ -137,6 +137,8 @@
     "desktop_behavior": "デスクトップ動作",
     "desktop_background_mode": "ウィンドウを閉じても実行を継続",
     "desktop_background_mode_desc": "TeleStoreを明示的に終了するまで、トレイで転送を続けます。",
+    "desktop_autostart": "Windows 起動時に開始",
+    "desktop_autostart_desc": "Windows の起動時に TeleStore を自動的に起動します。",
     "desktop_background_hint": "TeleStoreはシステムトレイで動作を続けました。停止するにはトレイの終了を使用してください。",
     "desktop_notifications": "デスクトップ通知",
     "desktop_notifications_desc": "転送状況をプライバシーに配慮したシステム通知で受け取ります。",

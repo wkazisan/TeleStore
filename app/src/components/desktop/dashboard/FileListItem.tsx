@@ -90,6 +90,11 @@ export function FileListItem({
             </div>
             <div className="min-w-0 truncate text-ui font-medium text-app-text">
                 <span>{file.name}</span>
+                {file.is_split && (
+                    <span className="ms-1.5 inline-flex items-center rounded bg-app-accent/10 px-1 py-0.5 align-middle text-badge font-medium text-app-accent" title="Split file: stored in several parts, download to reassemble">
+                        Split{file.part_count ? ` \u2022 ${file.part_count} parts` : ''}
+                    </span>
+                )}
                 <EncryptionBadge state={file.encryption_state ?? 'plain'} className="ms-1.5 align-middle" />
                 <VideoMetaBadge metadata={videoMeta} isLoading={videoMetaLoading} />
                 {cachedQualities.length > 0 && (

@@ -159,6 +159,8 @@ pub struct TransferJob {
     pub path: Option<String>,
     pub url: Option<String>,
     pub folder_id: Option<i64>,
+    #[serde(default)]
+    pub topic_id: Option<i32>,
     pub message_id: Option<i32>,
     // Stored in this job's existing SQLite claim transaction before the first send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,6 +252,8 @@ pub struct TransferEnqueueRequest {
     pub path: Option<String>,
     pub url: Option<String>,
     pub folder_id: Option<i64>,
+    #[serde(default)]
+    pub topic_id: Option<i32>,
     pub message_id: Option<i32>,
     pub filename: String,
     pub save_path: Option<String>,
@@ -1287,6 +1291,7 @@ impl TransferEngine {
                         commands::fs::upload_local_file(
                             job.path.clone().unwrap_or_default(),
                             job.folder_id,
+                            job.topic_id,
                             Some(job.id.clone()),
                             job.protection_mode.clone(),
                             prompt_token,
@@ -1466,6 +1471,7 @@ impl TransferEngine {
                 path: request.path,
                 url: request.url,
                 folder_id: request.folder_id,
+                topic_id: request.topic_id,
                 message_id: request.message_id,
                 publication_random_id: None,
                 publication_replay: false,

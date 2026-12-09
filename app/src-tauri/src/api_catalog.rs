@@ -93,6 +93,16 @@ pub fn file_from_message(message: &Message, folder_id: Option<i64>) -> Option<Ap
         ),
         _ => ("Unknown".to_string(), None, "Unknown".to_string(), false),
     };
+    // Split parts are never listed on their own, and a manifest cannot be
+    // resolved to its logical file from this synchronous surface (there is
+    // no client here to fetch the JSON), so manifests are hidden too: the
+    // UI listing resolves them. Showing the raw `.td-split.json` would leak
+    // the storage detail and the wrong size.
+    if crate::split_manifest::is_split_part(&document_name, caption)
+        || crate::split_manifest::is_split_manifest_name(&document_name)
+    {
+        return None;
+    }
     Some(ApiFile {
         id: i64::from(message.id()),
         folder_id,
@@ -355,7 +365,7 @@ pub async fn listing(
     if state.client.lock().await.is_none() {
         return Err(CatalogError::NotConnected);
     }
-    let messages = crate::file_inventory::messages(account, state, folder)
+    let messages = crate::file_inventory::messages(account, state, folder, None)
         .await
         .map_err(|error| {
             if error.contains("ACCOUNT_") {

@@ -20,8 +20,12 @@ use tauri::{Emitter, Manager};
 
 pub const TELEGRAM_MAX_FILE_BYTES: u64 = 2_000_000_000;
 
-fn validate_upload_size(file_size: u64) -> Result<(), String> {
-    if file_size > TELEGRAM_MAX_FILE_BYTES {
+fn validate_upload_size(file_size: u64, protected: bool) -> Result<(), String> {
+    // Desktop splits plain files over the cap, so only encrypted uploads
+    // stay capped. Mobile has no split support, so the cap still applies
+    // to every file there.
+    let capped = protected || cfg!(any(target_os = "android", target_os = "ios"));
+    if capped && file_size > TELEGRAM_MAX_FILE_BYTES {
         Err(format!(
             "Skipped: file is {file_size} bytes; Telegram sync limit is {TELEGRAM_MAX_FILE_BYTES} bytes"
         ))
@@ -252,6 +256,7 @@ async fn upload(
                     path: Some(path),
                     url: None,
                     folder_id: Some(pair.channel_id),
+                    topic_id: pair.topic_id,
                     message_id: None,
                     filename: display_name(relative_path),
                     save_path: None,
@@ -284,6 +289,7 @@ async fn upload(
         commands::fs::upload_local_file(
             path.clone(),
             Some(pair.channel_id),
+            pair.topic_id,
             Some(transfer_id.clone()),
             protection_mode.clone(),
             None,
@@ -474,6 +480,7 @@ async fn download(
                         path: None,
                         url: None,
                         folder_id: Some(pair.channel_id),
+                        topic_id: None,
                         message_id: Some(message_id),
                         filename: display_name(relative_path),
                         // This is our exclusively reserved internal staging
@@ -641,6 +648,13 @@ pub async fn execute(
     account: &crate::workspace::AccountGuard,
 ) -> Vec<ExecutionResult> {
     let root = Path::new(&pair.local_path);
+    // Whether uploads from this mapping are encrypted: plain files over the
+    // cap go through split instead of being skipped. A mode error is left
+    // for upload() to report, so it does not masquerade as a size skip here.
+    let protected_uploads = upload_protection_mode(app, settings)
+        .ok()
+        .flatten()
+        .is_some();
     let mut results = Vec::with_capacity(operations.len());
     for operation in operations {
         let path = operation.path().to_string();
@@ -669,13 +683,16 @@ pub async fn execute(
             Err(error) => Err(error),
             Ok(()) => match operation {
                 SyncOperation::Upload { local, .. } => {
-                    match validate_upload_size(local.file_size) {
+                    match validate_upload_size(local.file_size, protected_uploads) {
                         Err(error) => Err(error),
                         Ok(()) => match safe_local_path(root, &path) {
                             Ok(local_path) if local_path.is_file() => {
                                 match tokio::fs::metadata(&local_path).await {
                                     Err(error) => Err(error.to_string()),
-                                    Ok(metadata) => match validate_upload_size(metadata.len()) {
+                                    Ok(metadata) => match validate_upload_size(
+                                        metadata.len(),
+                                        protected_uploads,
+                                    ) {
                                         Err(error) => Err(error),
                                         Ok(()) => {
                                             match upload(

@@ -8,6 +8,8 @@ export interface FileActionDescriptor {
   canShare: boolean;
   canMove: boolean;
   canRename: boolean;
+  /** Split files are download-only: no preview, player, PDF or archive view. */
+  canPreview: boolean;
   previewAction: FilePreviewAction;
 }
 
@@ -18,6 +20,7 @@ export function describeFileActions(file: TelegramFile): FileActionDescriptor {
     canShare: !isFolder,
     canMove: !isFolder,
     canRename: !isFolder,
+    canPreview: !isFolder && !file.is_split,
     previewAction: isFolder
       ? 'open'
       : isMediaFile(file.name)

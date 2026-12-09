@@ -1407,13 +1407,28 @@ async fn messages_inner(
     account: &AccountGuard,
     state: &TelegramState,
     folder: Option<i64>,
+    topic: Option<i32>,
     consumer: bool,
     poll: bool,
 ) -> Result<GuardedListing<Message>, String> {
     let source = telegram_source(account, state, folder).await?;
-    INVENTORIES
+    let mut listing = INVENTORIES
         .read_scoped(account, folder, &source, false, poll, consumer)
-        .await
+        .await?;
+    // The inventory cache is keyed by the channel (folder) and shared by
+    // every topic in the container; a topic listing filters the cached rows
+    // instead of rescanning. Files with no reply header live in the General
+    // topic (see forum_topics::message_matches_topic).
+    if let Some(topic) = topic {
+        let rows: Vec<Arc<Message>> = listing
+            .rows
+            .iter()
+            .filter(|message| crate::forum_topics::message_matches_topic(message, topic))
+            .cloned()
+            .collect();
+        listing.rows = Arc::new(rows);
+    }
+    Ok(listing)
 }
 #[tauri::command]
 pub async fn cmd_touch_file_inventory(
@@ -1438,19 +1453,21 @@ pub async fn messages(
     account: &AccountGuard,
     state: &TelegramState,
     folder: Option<i64>,
+    topic: Option<i32>,
 ) -> Result<GuardedListing<Message>, String> {
-    messages_refresh(account, state, folder, false).await
+    messages_refresh(account, state, folder, topic, false).await
 }
 
 pub async fn messages_refresh(
     account: &AccountGuard,
     state: &TelegramState,
     folder: Option<i64>,
+    topic: Option<i32>,
     poll: bool,
 ) -> Result<GuardedListing<Message>, String> {
     tokio::time::timeout(
         REQUEST_TIMEOUT,
-        messages_inner(account, state, folder, true, poll),
+        messages_inner(account, state, folder, topic, true, poll),
     )
     .await
     .map_err(|_| match INVENTORIES.pending(account, folder) {

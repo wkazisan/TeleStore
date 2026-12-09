@@ -76,6 +76,7 @@ pub mod process_util;
 pub mod proxy_secret;
 pub mod resumable_upload;
 pub mod socks5_bridge;
+pub mod split_manifest;
 pub mod startup_failure;
 mod startup_smoke;
 pub mod temp_artifacts;
@@ -103,6 +104,7 @@ mod db_migrations;
 pub mod file_inventory;
 pub mod fmp4_remux;
 pub mod folder_layout;
+pub mod forum_topics;
 pub mod jni_cache;
 mod local_cors;
 pub(crate) mod local_search;
@@ -1442,6 +1444,15 @@ pub fn run() {
             commands::cmd_download_file,
             commands::cmd_move_files,
             commands::cmd_create_folder,
+            commands::cmd_ensure_forum_container,
+            commands::cmd_list_topic_folders,
+            commands::cmd_list_forum_topics,
+            commands::cmd_resolve_topic_for_path,
+            commands::cmd_rename_topic_folder,
+            commands::cmd_delete_topic_folder,
+            commands::cmd_reconcile_missing_topics,
+            commands::cmd_get_forum_container,
+            commands::cmd_create_topic_folder,
             commands::cmd_delete_folder,
             commands::cmd_rename_folder,
             commands::cmd_rename_file,

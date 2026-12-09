@@ -1294,6 +1294,184 @@ pub(crate) async fn create_folder(
     Ok(folder)
 }
 
+/// The forum container + its peer, WITHOUT creating anything. `None` when
+/// there is no container yet (fresh account, or the container was deleted).
+async fn forum_container_if_exists(
+    client: &grammers_client::Client,
+    peer_cache: &Arc<tokio::sync::RwLock<HashMap<i64, Peer>>>,
+) -> Result<Option<(FolderMetadata, Peer)>, String> {
+    let Some(container) = crate::forum_topics::find_forum_container(client, peer_cache).await?
+    else {
+        return Ok(None);
+    };
+    let peer = resolve_peer(client, Some(container.id), peer_cache).await?;
+    Ok(Some((container, peer)))
+}
+
+#[tauri::command]
+pub async fn cmd_ensure_forum_container(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<FolderMetadata, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    crate::forum_topics::ensure_forum_container(&client, &state.peer_cache, &account).await
+}
+
+#[tauri::command]
+pub async fn cmd_list_topic_folders(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<Vec<crate::forum_topics::TopicFolderInfo>, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Ok(Vec::new());
+    };
+    crate::forum_topics::list_topic_folders(&client, &peer, &account, container.id).await
+}
+
+#[tauri::command]
+pub async fn cmd_list_forum_topics(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<Vec<crate::forum_topics::TopicInfo>, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((_container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Ok(Vec::new());
+    };
+    crate::forum_topics::list_topics(&client, &peer).await
+}
+
+#[tauri::command]
+pub async fn cmd_resolve_topic_for_path(
+    path: String,
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<i32, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    let container =
+        crate::forum_topics::ensure_forum_container(&client, &state.peer_cache, &account).await?;
+    let peer = resolve_peer(&client, Some(container.id), &state.peer_cache).await?;
+    crate::forum_topics::resolve_topic_for_path(&client, &peer, &account, container.id, &path).await
+}
+
+#[tauri::command]
+pub async fn cmd_rename_topic_folder(
+    path: String,
+    new_name: String,
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<bool, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Err(
+            "There is no forum container yet; create it before renaming a topic folder".into(),
+        );
+    };
+    crate::forum_topics::rename_topic_folder(
+        &client,
+        &peer,
+        &account,
+        container.id,
+        &path,
+        &new_name,
+    )
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn cmd_delete_topic_folder(
+    path: String,
+    confirmed: bool,
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<bool, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Err("There is no forum container yet; nothing to delete".into());
+    };
+    crate::forum_topics::delete_topic_folder(
+        &client,
+        &peer,
+        &account,
+        container.id,
+        &path,
+        confirmed,
+    )
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn cmd_reconcile_missing_topics(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<Vec<String>, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Ok(Vec::new());
+    };
+    crate::forum_topics::reconcile_missing_topics(&client, &peer, &account, container.id).await
+}
+
+/// The forum container, if one exists. Unlike `cmd_ensure_forum_container`
+/// this never creates it: opening the app must not create a supergroup.
+#[tauri::command]
+pub async fn cmd_get_forum_container(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<Option<FolderMetadata>, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let client = folder_client(state.inner(), &account).await?;
+    crate::forum_topics::find_forum_container(&client, &state.peer_cache).await
+}
+
+/// Create a topic folder in the index only. The Telegram topic itself is
+/// created lazily, when the folder's first file arrives.
+#[tauri::command]
+pub async fn cmd_create_topic_folder(
+    path: String,
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<crate::forum_topics::TopicFolderInfo, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let _lock = FOLDER_OPERATIONS.lock().await;
+    let client = folder_client(state.inner(), &account).await?;
+    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
+    else {
+        return Err(
+            "There is no forum container yet; create it before adding a topic folder".into(),
+        );
+    };
+    crate::forum_topics::create_topic_folder(&client, &peer, &account, container.id, &path).await
+}
+
 pub async fn delete_folder_inner(
     folder_id: i64,
     client: &grammers_client::Client,
@@ -2341,6 +2519,7 @@ fn video_filename_caption_text(filename: &str, enabled: Option<bool>) -> String 
 pub async fn cmd_upload_file(
     path: String,
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     transfer_id: Option<String>,
     protection_mode: Option<String>,
     prompt_token: Option<u64>,
@@ -2358,6 +2537,7 @@ pub async fn cmd_upload_file(
     upload_local_file(
         path,
         folder_id,
+        topic_id,
         transfer_id,
         protection_mode,
         prompt_token,
@@ -2382,6 +2562,7 @@ pub async fn cmd_upload_file(
 pub(crate) async fn upload_local_file(
     path: String,
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     transfer_id: Option<String>,
     protection_mode: Option<String>,
     prompt_token: Option<u64>,
@@ -2408,6 +2589,7 @@ pub(crate) async fn upload_local_file(
         cmd_upload_file_owned(
             path,
             folder_id,
+            topic_id,
             transfer_id,
             protection_mode,
             prompt_token,
@@ -2431,6 +2613,7 @@ pub(crate) async fn upload_local_file(
 async fn cmd_upload_file_owned(
     mut path: String,
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     transfer_id: Option<String>,
     protection_mode: Option<String>,
     prompt_token: Option<u64>,
@@ -2474,6 +2657,7 @@ async fn cmd_upload_file_owned(
     let result = cmd_upload_file_inner(
         path.clone(),
         folder_id,
+        topic_id,
         transfer_id,
         protection_mode,
         prompt_token,
@@ -2503,6 +2687,7 @@ async fn cmd_upload_file_owned(
 async fn cmd_upload_file_inner(
     path: String,
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     transfer_id: Option<String>,
     protection_mode: Option<String>,
     prompt_token: Option<u64>,
@@ -2558,6 +2743,30 @@ async fn cmd_upload_file_inner(
             protect_metadata.unwrap_or(true),
             sync_path,
             admitted_upload,
+        )
+        .await;
+    }
+
+    // --- Split upload: files larger than one Telegram object ---
+    // The manifest is the commit; until it exists the file is not listed.
+    if !is_encrypted && plaintext_size > crate::split_manifest::split_threshold() {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return Err(
+            "[SPLIT_UNSUPPORTED] Files larger than 2 GB cannot be uploaded from this build yet"
+                .into(),
+        );
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return split::upload_split(
+            path,
+            folder_id,
+            topic_id,
+            transfer_id.unwrap_or_default(),
+            transfer_account,
+            admitted_upload,
+            app_handle,
+            state,
+            bw_state,
+            net_config,
         )
         .await;
     }
@@ -3222,6 +3431,7 @@ async fn cmd_upload_file_encrypted(
 pub async fn initiate_upload(
     path: String,
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     transfer_id: Option<String>,
     protection_mode: Option<String>,
     prompt_token: Option<u64>,
@@ -3240,6 +3450,7 @@ pub async fn initiate_upload(
     cmd_upload_file(
         path,
         folder_id,
+        topic_id,
         transfer_id,
         protection_mode,
         prompt_token,
@@ -3338,6 +3549,27 @@ pub async fn cmd_rename_file(
             return Err("[ENCRYPTED_RENAME_UNAVAILABLE] Renaming encrypted files requires authenticated metadata rewrapping and is not yet available".into());
         }
     }
+    // A manifest message is renamed by editing the manifest in place (same
+    // message, same id); the JSON name and the caption are both updated.
+    if let Some(manifest) = split::manifest_of_message(&client, message).await? {
+        split::rename_split(&client, &peer, manifest, message_id, &new_name, &account).await?;
+        if let Err(error) = crate::workspace::remote_changes::record(
+            &account,
+            vec![crate::workspace::remote_changes::Change::Rename {
+                folder: folder_id,
+                message: message_id,
+                name: new_name,
+            }],
+        )
+        .await
+        {
+            log::warn!(
+                "Remote rename succeeded but its account cache could not be updated: {error}"
+            );
+        }
+        account.validate()?;
+        return Ok(true);
+    }
     let input_peer = match &peer {
         Peer::User(u) => {
             let (id, access_hash) = match &u.raw {
@@ -3417,10 +3649,19 @@ pub async fn cmd_delete_file(
         return Err("The file was not found; refresh the folder".into());
     }
     account.validate()?;
-    client
-        .delete_messages(&peer, &[message_id])
-        .await
-        .map_err(|error| error.to_string())?;
+    // A manifest message deletes the whole split file: every part first,
+    // the manifest last, so an interrupted delete never leaves a listed
+    // file with missing parts.
+    if let Some(message) = messages.iter().flatten().next() {
+        if let Some(manifest) = split::manifest_of_message(&client, message).await? {
+            split::delete_split(&client, &peer, &manifest, message_id).await?;
+        } else {
+            client
+                .delete_messages(&peer, &[message_id])
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+    }
     if let Err(error) = crate::workspace::remote_changes::record(
         &account,
         vec![crate::workspace::remote_changes::Change::Delete {
@@ -3643,6 +3884,30 @@ async fn cmd_download_file_owned(
             prompt_token,
             encrypted_android_file_name,
             collision_policy,
+        )
+        .await;
+    }
+
+    // --- Split download: a manifest message reassembles the logical file ---
+    if let Some(manifest) = split::manifest_of_message(&client, &msg).await? {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return Err(
+            "[SPLIT_UNSUPPORTED] Files larger than 2 GB cannot be downloaded from this build yet"
+                .into(),
+        );
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return split::download_split(
+            manifest,
+            peer,
+            client,
+            std::path::PathBuf::from(&actual_save_path),
+            tid,
+            collision_policy,
+            transfer_account.clone(),
+            app_handle,
+            state,
+            bw_state,
+            net_config,
         )
         .await;
     }
@@ -4526,6 +4791,11 @@ impl<'a> InventoryMetadataReader<'a> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let header_budget = &mut self.header_budget;
         workspace_account.validate()?;
+        // A topic's opening service message is not a file, even though the
+        // inventory scan only keeps media messages in practice.
+        if crate::forum_topics::is_topic_create_message(msg) {
+            return Ok(None);
+        }
         if let Some(doc) = msg.media() {
             let declared_size = media_size(&doc);
             let (mut name, mut size, mut mime, mut ext, remote_document_name) = match &doc {
@@ -4555,6 +4825,48 @@ impl<'a> InventoryMetadataReader<'a> {
                 ),
                 _ => ("Unknown".to_string(), 0, None, None, "Unknown".to_string()),
             };
+            // --- Split files: parts are hidden; a manifest is one logical file ---
+            if let Media::Document(d) = &doc {
+                match split::split_role(d.name(), msg.text()) {
+                    split::SplitRole::Part { .. } => return Ok(None),
+                    split::SplitRole::Manifest => {
+                        match split::read_manifest(client, &doc).await {
+                            Ok(manifest) => {
+                                let ext = std::path::Path::new(&manifest.name)
+                                    .extension()
+                                    .and_then(|value| value.to_str())
+                                    .map(str::to_string);
+                                return Ok(Some(FileMetadata {
+                                    id: msg.id() as i64,
+                                    folder_id,
+                                    name: manifest.name,
+                                    size: manifest.total_size,
+                                    mime_type: Some(manifest.mime),
+                                    file_ext: ext,
+                                    created_at: msg.date().to_string(),
+                                    icon_type: "file".into(),
+                                    encryption_state: "plain".to_string(),
+                                    is_favorite,
+                                    is_pinned,
+                                    is_split: true,
+                                    part_count: Some(manifest.parts.len() as u32),
+                                }));
+                            }
+                            Err(error) => {
+                                // Fail loudly in the log, but list the raw
+                                // document so one corrupt manifest cannot hide
+                                // the whole folder. Its size is the manifest
+                                // document's own size, never the logical size.
+                                log::warn!(
+                                    "Split manifest in message {} cannot be read: {error}",
+                                    msg.id()
+                                );
+                            }
+                        }
+                    }
+                    split::SplitRole::Plain => {}
+                }
+            }
             let file_id_i64 = msg.id() as i64;
             let msg_id_i32 = msg.id();
             let suspected_tdenc2 = name == "TDENC2"
@@ -4672,6 +4984,8 @@ impl<'a> InventoryMetadataReader<'a> {
                 encryption_state: enc_state.to_string(),
                 is_favorite,
                 is_pinned,
+                is_split: false,
+                part_count: None,
             }))
         } else {
             Ok(None)
@@ -4680,8 +4994,10 @@ impl<'a> InventoryMetadataReader<'a> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri command dependency injection is intentionally explicit.
 pub async fn cmd_get_files(
     folder_id: Option<i64>,
+    topic_id: Option<i32>,
     request_id: Option<String>,
     force_poll: Option<bool>,
     owner_id: Option<String>,
@@ -4754,6 +5070,7 @@ pub async fn cmd_get_files(
             &workspace_account,
             state.inner(),
             folder_id,
+            topic_id,
             force_poll.unwrap_or(false),
         )
         .await?;
@@ -6281,6 +6598,7 @@ async fn cmd_upload_from_url_owned(
         let result = cmd_upload_file_inner(
             staged_path.to_string_lossy().to_string(),
             folder_id,
+            None,
             Some(transfer_id),
             protection_mode,
             prompt_token,
@@ -6627,3 +6945,1099 @@ async fn cmd_upload_from_url_owned(
         ))
     }
 }
+
+// ---------------------------------------------------------------------------
+// Split files (TDSPLIT1): files larger than one Telegram object.
+// See crate::split_manifest for the manifest format.
+// ---------------------------------------------------------------------------
+pub(crate) mod split {
+    //! TDSPLIT1 transfers: files larger than one Telegram object.
+    //!
+    //! Child module of `commands::fs` so it can use that module's private
+    //! transfer plumbing (`send_upload_stream`, `UploadCancellation`,
+    //! `PartialFileGuard`, ...) without widening its visibility. Desktop only:
+    //! the mobile builds keep the old behaviour and refuse split files loudly.
+    //!
+    //! The pure parts (manifest type, naming, hashing) live in
+    //! `crate::split_manifest`.
+    use super::*;
+    use crate::resumable_upload::RESUMABLE_FROM_BYTES;
+    use crate::split_manifest::{
+        derived_random_id, is_split_manifest_name, is_split_part, manifest_document_name,
+        parse_part_caption, part_caption, part_count, part_document_name, split_part_size,
+        SplitManifest, SplitPart, MAX_MANIFEST_BYTES, SPLIT_FORMAT, SPLIT_MIN_READER,
+        SPLIT_VERSION,
+    };
+    use crate::workspace::store::Store;
+    use crate::workspace::AccountGuard;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    const SPLIT_PLAN_KIND: &str = "split-upload-v1";
+
+    // ---------------------------------------------------------------------------
+    // Message classification (shared by every listing surface)
+    // ---------------------------------------------------------------------------
+
+    /// What a message means to a listing.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum SplitRole {
+        /// An ordinary file.
+        Plain,
+        /// A `.td-split.json` manifest: one logical file.
+        Manifest,
+        /// A part of a split file. Carries the upload id when the caption names it.
+        Part { upload_id: Option<String> },
+    }
+
+    pub(crate) fn split_role(document_name: &str, caption: &str) -> SplitRole {
+        if is_split_manifest_name(document_name) {
+            SplitRole::Manifest
+        } else if is_split_part(document_name, caption) {
+            SplitRole::Part {
+                upload_id: parse_part_caption(caption).map(|(id, _, _)| id),
+            }
+        } else {
+            SplitRole::Plain
+        }
+    }
+
+    pub(crate) fn media_split_role(media: &Media, caption: &str) -> SplitRole {
+        match media {
+            Media::Document(document) => split_role(document.name(), caption),
+            _ => SplitRole::Plain,
+        }
+    }
+
+    /// Download a (small) document fully into memory, refusing anything larger
+    /// than `limit` bytes so a hostile "manifest" cannot exhaust memory.
+    pub(crate) async fn read_small_document(
+        client: &grammers_client::Client,
+        media: &Media,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        if media_size(media) > limit {
+            return Err("Split manifest document is implausibly large".into());
+        }
+        let mut out = Vec::new();
+        let mut iter = client.iter_download(media);
+        while let Some(chunk) = iter.next().await.map_err(|error| map_error(&error))? {
+            out.extend_from_slice(&chunk);
+            if out.len() as u64 > limit {
+                return Err("Split manifest document is implausibly large".into());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Fetch and validate the manifest carried by `media`. A manifest that cannot
+    /// be fetched or parsed is an error, never a guess.
+    pub(crate) async fn read_manifest(
+        client: &grammers_client::Client,
+        media: &Media,
+    ) -> Result<SplitManifest, String> {
+        let bytes = read_small_document(client, media, MAX_MANIFEST_BYTES).await?;
+        SplitManifest::from_json_bytes(&bytes)
+            .map_err(|error| format!("[SPLIT_MANIFEST_INVALID] {error}"))
+    }
+
+    /// `Some(manifest)` when `message` is a split manifest, `None` for any other
+    /// message, and an error when it is a manifest that cannot be read.
+    pub(crate) async fn manifest_of_message(
+        client: &grammers_client::Client,
+        message: &grammers_client::types::Message,
+    ) -> Result<Option<SplitManifest>, String> {
+        let Some(media) = message.media() else {
+            return Ok(None);
+        };
+        if media_split_role(&media, message.text()) != SplitRole::Manifest {
+            return Ok(None);
+        }
+        read_manifest(client, &media).await.map(Some)
+    }
+
+    /// Does `message` look like part `index` of `count` for `upload_id`, with the
+    /// exact byte size `size`?
+    fn part_message_matches(
+        message: &grammers_client::types::Message,
+        upload_id: &str,
+        index: u32,
+        count: usize,
+        size: u64,
+    ) -> bool {
+        let Some(Media::Document(document)) = message.media() else {
+            return false;
+        };
+        document.name() == part_document_name(upload_id, index)
+            && document.size() as u64 == size
+            && parse_part_caption(message.text())
+                .is_some_and(|marker| marker == (upload_id.to_owned(), index, count as u32))
+    }
+
+    /// Fetch every part message of `manifest` from `peer`, in order. A missing or
+    /// altered part is an error: the file is incomplete and must not be offered
+    /// for download.
+    async fn fetch_part_messages(
+        client: &grammers_client::Client,
+        peer: &Peer,
+        manifest: &SplitManifest,
+    ) -> Result<Vec<grammers_client::types::Message>, String> {
+        let mut messages = Vec::with_capacity(manifest.parts.len());
+        for chunk in manifest.parts.chunks(100) {
+            let ids: Vec<i32> = chunk.iter().map(|part| part.msg).collect();
+            let found = client
+                .get_messages_by_id(peer, &ids)
+                .await
+                .map_err(|error| error.to_string())?;
+            if found.len() != chunk.len() {
+                return Err(
+                    "[SPLIT_INCOMPLETE] Telegram returned an unexpected number of parts".into(),
+                );
+            }
+            for (part, message) in chunk.iter().zip(found) {
+                let message = message.ok_or_else(|| {
+                format!(
+                    "[SPLIT_INCOMPLETE] Part {} of {} is missing from Telegram; the file cannot be restored",
+                    part.i + 1,
+                    manifest.parts.len()
+                )
+            })?;
+                if !part_message_matches(
+                    &message,
+                    &manifest.upload_id,
+                    part.i,
+                    manifest.parts.len(),
+                    part.size,
+                ) {
+                    return Err(format!(
+                        "[SPLIT_INCOMPLETE] Part {} of {} is not the part the manifest recorded",
+                        part.i + 1,
+                        manifest.parts.len()
+                    ));
+                }
+                messages.push(message);
+            }
+        }
+        Ok(messages)
+    }
+
+    // ---------------------------------------------------------------------------
+    // Upload
+    // ---------------------------------------------------------------------------
+
+    /// Progress that survives a restart of the same logical upload. Keyed by
+    /// destination, source path and part size; reused only when the file's
+    /// content hashes still match, so a modified source can never be resumed.
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    struct PlanPart {
+        i: u32,
+        size: u64,
+        sha256: String,
+        /// Message id once the part is published in the destination.
+        #[serde(default)]
+        msg: Option<i32>,
+    }
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    struct SplitPlan {
+        upload_id: String,
+        source: SourceFingerprint,
+        part_size: u64,
+        total_size: u64,
+        sha256: String,
+        parts: Vec<PlanPart>,
+    }
+
+    impl SplitPlan {
+        fn matches(
+            &self,
+            source: &SourceFingerprint,
+            digests: &crate::split_manifest::FileDigests,
+            part_size: u64,
+        ) -> bool {
+            self.source == *source
+                && self.part_size == part_size
+                && self.total_size == digests.total_size
+                && self.sha256 == digests.sha256
+                && self.parts.len() == digests.parts.len()
+                && self
+                    .parts
+                    .iter()
+                    .zip(&digests.parts)
+                    .all(|(plan, digest)| plan.size == digest.size && plan.sha256 == digest.sha256)
+                && uuid::Uuid::parse_str(&self.upload_id).is_ok()
+        }
+    }
+
+    async fn with_store<T: Send + 'static>(
+        account: &AccountGuard,
+        action: impl FnOnce(&Store) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let account = account.clone();
+        tokio::task::spawn_blocking(move || {
+            account.validate()?;
+            let store = Store::open(&account.root, account.owner)?;
+            let value = action(&store)?;
+            account.validate()?;
+            Ok(value)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    async fn save_plan(account: &AccountGuard, key: &str, plan: &SplitPlan) -> Result<(), String> {
+        let (key, plan) = (key.to_owned(), plan.clone());
+        with_store(account, move |store| {
+            store.put_record(SPLIT_PLAN_KIND, &key, &plan)
+        })
+        .await
+    }
+
+    async fn discard_plan(account: &AccountGuard, key: &str) {
+        let key = key.to_owned();
+        if let Err(error) = with_store(account, move |store| {
+            store.remove_record(SPLIT_PLAN_KIND, &key)
+        })
+        .await
+        {
+            log::warn!("Could not clear finished split-upload progress: {error}");
+        }
+    }
+
+    /// A reader over `[offset, offset + len)` of a file that counts what it reads
+    /// into the logical file's progress counter.
+    struct RangeReader {
+        inner: tokio::io::Take<tokio::io::BufReader<tokio::fs::File>>,
+        counter: Arc<AtomicU64>,
+    }
+
+    impl RangeReader {
+        async fn open(
+            path: &str,
+            offset: u64,
+            len: u64,
+            expected_total: u64,
+            counter: Arc<AtomicU64>,
+        ) -> Result<Self, String> {
+            let mut file = tokio::fs::File::open(path)
+                .await
+                .map_err(|error| error.to_string())?;
+            let actual = file
+                .metadata()
+                .await
+                .map_err(|error| error.to_string())?
+                .len();
+            if actual != expected_total {
+                return Err(
+                    "[SPLIT_SOURCE_CHANGED] The source file changed size during the upload".into(),
+                );
+            }
+            file.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Self {
+                inner: tokio::io::BufReader::new(file).take(len),
+                counter,
+            })
+        }
+    }
+
+    impl tokio::io::AsyncRead for RangeReader {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let result = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+            if let std::task::Poll::Ready(Ok(())) = &result {
+                let delta = (buf.filled().len() - before) as u64;
+                self.counter.fetch_add(delta, Ordering::Relaxed);
+            }
+            result
+        }
+    }
+
+    /// Publish one message of a split upload. Inside the transfer queue each
+    /// part and the manifest gets its own `random_id`, derived from the queue's
+    /// token for the logical upload, so a retry of the SAME message is idempotent
+    /// (Telegram answers RANDOM_ID_DUPLICATE instead of posting twice) while
+    /// different messages never share an id.
+    #[allow(clippy::too_many_arguments)]
+    async fn publish_message(
+        client: &grammers_client::Client,
+        peer: &Peer,
+        media: tl::types::InputMediaUploadedDocument,
+        caption: String,
+        topic: Option<i32>,
+        upload_id: &str,
+        purpose: &str,
+        index: u32,
+    ) -> Result<i32, String> {
+        let send = upload_publication::send_to(client, peer, media, caption, topic);
+        // The queue token only exists on desktop; elsewhere every message gets a
+        // fresh random_id from the plain send path.
+        #[cfg(desktop)]
+        if let Some((base, replay)) = upload_publication::current_attempt() {
+            let id = std::num::NonZeroI64::new(derived_random_id(base, upload_id, purpose, index))
+                .ok_or("Could not derive a message token for this split upload")?;
+            return upload_publication::with_upload_id(id, replay, send).await;
+        }
+        send.await
+    }
+
+    struct UploadEnv<'a> {
+        client: &'a grammers_client::Client,
+        peer: &'a Peer,
+        account: &'a AccountGuard,
+        app_handle: &'a tauri::AppHandle,
+        state: &'a TelegramState,
+        net_config: &'a Arc<NetworkConfig>,
+        tid: &'a str,
+        topic: Option<i32>,
+    }
+
+    impl UploadEnv<'_> {
+        fn traffic(&self) -> crate::traffic::Traffic {
+            crate::traffic::Traffic {
+                network: self.net_config.clone(),
+                account: self.account.clone(),
+                direction: crate::traffic::Direction::Upload,
+            }
+        }
+
+        async fn cancelled(&self) -> String {
+            self.state
+                .cancelled_transfers
+                .write()
+                .await
+                .remove(self.tid);
+            "Transfer cancelled".to_string()
+        }
+    }
+
+    /// Upload `reader` as one Telegram document and publish it as one message,
+    /// with the same retry / flood-wait / restart behaviour as a plain upload.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_document<R: tokio::io::AsyncRead + Unpin + Send>(
+        env: &UploadEnv<'_>,
+        mut make_reader: impl FnMut() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<R, String>> + Send>,
+        >,
+        total_bytes: u64,
+        remote_name: String,
+        caption: String,
+        resumable: Option<&ResumableUpload>,
+        cancel_rx: &mut oneshot::Receiver<()>,
+        upload_id: &str,
+        purpose: &str,
+        index: u32,
+    ) -> Result<i32, String> {
+        let max_retries = env.net_config.retry_attempts();
+        let base_ms = env.net_config.retry_base_backoff_ms();
+        let max_ms = env.net_config.retry_max_backoff_ms();
+        let respect_flood = env.net_config.should_respect_flood_wait();
+        let mut restarted = false;
+        loop {
+            let mut reader = make_reader().await?;
+            let (uploaded, resumed) = match send_upload_stream(
+                env.client,
+                resumable,
+                &mut reader,
+                total_bytes,
+                remote_name.clone(),
+                None,
+                cancel_rx,
+                env.traffic(),
+            )
+            .await?
+            {
+                SentParts::Done { file, resumed } => (file, resumed),
+                SentParts::Restart if !restarted => {
+                    restarted = true;
+                    continue;
+                }
+                SentParts::Restart => {
+                    return Err("The upload could not be restarted cleanly; try again".into())
+                }
+                SentParts::Cancelled => return Err(env.cancelled().await),
+            };
+            let media = upload_publication::document(uploaded, None);
+            let mut last_error = String::new();
+            for attempt in 0..=max_retries {
+                env.account.validate()?;
+                match publish_message(
+                    env.client,
+                    env.peer,
+                    media.clone(),
+                    caption.clone(),
+                    env.topic,
+                    upload_id,
+                    purpose,
+                    index,
+                )
+                .await
+                {
+                    Ok(id) => {
+                        if let Some(resumable) = resumable {
+                            if let Err(error) = resumable.discard().await {
+                                log::warn!("Could not clear finished upload progress: {error}");
+                            }
+                        }
+                        return Ok(id);
+                    }
+                    Err(error) => {
+                        if error == "Transfer cancelled" || error.starts_with("ACCOUNT_CHANGED") {
+                            return Err(error);
+                        }
+                        log::warn!(
+                            "split publish {purpose} {index} attempt {}/{}: {error}",
+                            attempt + 1,
+                            max_retries + 1
+                        );
+                        if parts_unusable(&error) {
+                            last_error = error;
+                            break;
+                        }
+                        if respect_flood && error.starts_with("FLOOD_WAIT_") {
+                            if let Ok(seconds) =
+                                error.trim_start_matches("FLOOD_WAIT_").parse::<u64>()
+                            {
+                                wait_for_telegram_cooldown(
+                                    env.app_handle,
+                                    "Upload",
+                                    seconds.min(300),
+                                )
+                                .await;
+                                last_error = error;
+                                continue;
+                            }
+                        }
+                        last_error = error;
+                        if attempt < max_retries {
+                            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms(
+                                attempt, base_ms, max_ms,
+                            )))
+                            .await;
+                        }
+                    }
+                }
+            }
+            if parts_unusable(&last_error) {
+                if let Some(resumable) = resumable {
+                    resumable.discard().await?;
+                }
+                if resumed && !restarted {
+                    restarted = true;
+                    continue;
+                }
+            }
+            return Err(format!(
+                "Upload failed after {} attempts: {last_error}",
+                max_retries + 1
+            ));
+        }
+    }
+
+    fn mime_for(name: &str) -> String {
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        actix_files::file_extension_to_mime(extension)
+            .essence_str()
+            .to_owned()
+    }
+
+    /// Split upload of one local file. Parts first, in order; the manifest is
+    /// sent LAST and is the commit: until it exists the file is not listed.
+    /// Returns the manifest message id, which is the logical file id.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn upload_split(
+        path: String,
+        folder_id: Option<i64>,
+        topic: Option<i32>,
+        tid: String,
+        account: AccountGuard,
+        admitted_upload: Option<BandwidthReservation>,
+        app_handle: tauri::AppHandle,
+        state: State<'_, TelegramState>,
+        bw_state: State<'_, Arc<BandwidthManager>>,
+        net_config: State<'_, Arc<NetworkConfig>>,
+    ) -> Result<String, String> {
+        let source_path = std::path::Path::new(&path);
+        let metadata = tokio::fs::metadata(source_path)
+            .await
+            .map_err(|error| error.to_string())?;
+        let total_size = metadata.len();
+        let part_size = split_part_size();
+        let count = part_count(total_size, part_size)?;
+        let file_name = source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        if file_name.contains(['/', '\\', '\0']) {
+            return Err(
+                "[SPLIT_UNSAFE_NAME] This file name cannot be stored in a split manifest".into(),
+            );
+        }
+        let src_mtime = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        let fingerprint = SourceFingerprint::of(source_path).await?;
+
+        let (_cancellation, mut cancel_rx) = UploadCancellation::register(&tid);
+        if state.cancelled_transfers.read().await.contains(&tid) {
+            state.cancelled_transfers.write().await.remove(&tid);
+            return Err("Transfer cancelled".into());
+        }
+        let mut reservation = match admitted_upload {
+            Some(mut hold) => {
+                hold.resize(total_size)?;
+                hold
+            }
+            None => BandwidthReservation::upload(bw_state.inner().clone(), total_size)?,
+        };
+        let client = { state.client.lock().await.clone() }
+            .ok_or_else(|| "Client not connected".to_string())?;
+        account.validate_client(&client).await?;
+        let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+
+        let emit = |percent: u8, bytes: u64| {
+            if !tid.is_empty() {
+                let _ = app_handle.emit(
+                    "upload-progress",
+                    ProgressPayload {
+                        id: tid.clone(),
+                        percent,
+                        uploaded_bytes: bytes,
+                        total_bytes: total_size,
+                        speed_bytes_per_sec: 0,
+                    },
+                );
+            }
+        };
+        emit(0, 0);
+
+        // One streaming pass for the whole-file hash and every part's hash. The
+        // manifest needs both, and they make resuming after a restart exact.
+        // (A very large file shows 0% while this runs; the pass reads at disk
+        // speed and uploads nothing.)
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut hashing = {
+            let (path, stop) = (path.clone(), stop.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::split_manifest::hash_file_in_parts(
+                    std::path::Path::new(&path),
+                    part_size,
+                    move || stop.load(Ordering::Relaxed),
+                )
+            })
+        };
+        let digests = tokio::select! {
+            joined = &mut hashing => joined.map_err(|error| error.to_string())??,
+            _ = &mut cancel_rx => {
+                stop.store(true, Ordering::Relaxed);
+                state.cancelled_transfers.write().await.remove(&tid);
+                return Err("Transfer cancelled".into());
+            }
+        };
+        if digests.total_size != total_size
+            || digests.parts.len() != count
+            || SourceFingerprint::of(source_path).await? != fingerprint
+        {
+            return Err(
+                "[SPLIT_SOURCE_CHANGED] The source file changed while it was being read".into(),
+            );
+        }
+
+        // Reuse progress from an earlier attempt only when the content is identical.
+        let plan_key = session_key(
+            folder_id,
+            source_path,
+            &format!("split-plan:{part_size}:{}", topic.unwrap_or(0)),
+        );
+        let recorded = {
+            let key = plan_key.clone();
+            with_store(&account, move |store| {
+                Ok(store
+                    .record::<SplitPlan>(SPLIT_PLAN_KIND, &key)
+                    .ok()
+                    .flatten())
+            })
+            .await?
+        };
+        let mut plan = match recorded {
+            Some(plan) if plan.matches(&fingerprint, &digests, part_size) => plan,
+            _ => SplitPlan {
+                upload_id: uuid::Uuid::new_v4().to_string(),
+                source: fingerprint.clone(),
+                part_size,
+                total_size,
+                sha256: digests.sha256.clone(),
+                parts: digests
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, digest)| PlanPart {
+                        i: index as u32,
+                        size: digest.size,
+                        sha256: digest.sha256.clone(),
+                        msg: None,
+                    })
+                    .collect(),
+            },
+        };
+        // A recorded part counts only if Telegram still has exactly that message.
+        let recorded_parts: Vec<(usize, i32)> = plan
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, part)| part.msg.map(|msg| (index, msg)))
+            .collect();
+        let mut still_there = vec![false; count];
+        for chunk in recorded_parts.chunks(100) {
+            let ids: Vec<i32> = chunk.iter().map(|(_, msg)| *msg).collect();
+            let found = client
+                .get_messages_by_id(&peer, &ids)
+                .await
+                .map_err(|error| error.to_string())?;
+            for ((index, _), message) in chunk.iter().zip(found) {
+                if let Some(message) = message {
+                    still_there[*index] = part_message_matches(
+                        &message,
+                        &plan.upload_id,
+                        *index as u32,
+                        count,
+                        plan.parts[*index].size,
+                    );
+                }
+            }
+        }
+        for (index, part) in plan.parts.iter_mut().enumerate() {
+            if !still_there[index] {
+                part.msg = None;
+            }
+        }
+        save_plan(&account, &plan_key, &plan).await?;
+        let upload_id = plan.upload_id.clone();
+
+        let bytes_counter = Arc::new(AtomicU64::new(0));
+        let _progress = spawn_upload_progress(
+            &app_handle,
+            state.cancelled_transfers.clone(),
+            &tid,
+            total_size,
+            bytes_counter.clone(),
+        );
+        let env = UploadEnv {
+            client: &client,
+            peer: &peer,
+            account: &account,
+            app_handle: &app_handle,
+            state: state.inner(),
+            net_config: net_config.inner(),
+            tid: &tid,
+            topic,
+        };
+
+        for index in 0..count {
+            if plan.parts[index].msg.is_some() {
+                continue;
+            }
+            let offset = index as u64 * part_size;
+            let len = plan.parts[index].size;
+            // Every part before this one is complete, so this is the logical
+            // file's position whether or not those parts were reused.
+            bytes_counter.store(offset, Ordering::Relaxed);
+            let resumable = (len > RESUMABLE_FROM_BYTES).then(|| {
+                ResumableUpload::new(
+                    &account,
+                    session_key(
+                        folder_id,
+                        source_path,
+                        &format!("split-part:{upload_id}:{index}"),
+                    ),
+                    fingerprint.clone(),
+                )
+            });
+            let (path_for_reader, counter) = (path.clone(), bytes_counter.clone());
+            let message_id = send_document(
+                &env,
+                || {
+                    let (path, counter) = (path_for_reader.clone(), counter.clone());
+                    Box::pin(async move {
+                        counter.store(offset, Ordering::Relaxed);
+                        RangeReader::open(&path, offset, len, total_size, counter).await
+                    })
+                },
+                len,
+                part_document_name(&upload_id, index as u32),
+                part_caption(&upload_id, index as u32, count),
+                resumable.as_ref(),
+                &mut cancel_rx,
+                &upload_id,
+                "part",
+                index as u32,
+            )
+            .await?;
+            plan.parts[index].msg = Some(message_id);
+            save_plan(&account, &plan_key, &plan).await?;
+        }
+
+        if SourceFingerprint::of(source_path).await? != fingerprint {
+            return Err("[SPLIT_SOURCE_CHANGED] The source file changed during the upload; nothing was committed".into());
+        }
+        let manifest = SplitManifest {
+            format: SPLIT_FORMAT.to_string(),
+            v: SPLIT_VERSION,
+            min_reader: SPLIT_MIN_READER,
+            upload_id: upload_id.clone(),
+            name: file_name.clone(),
+            mime: mime_for(&file_name),
+            total_size,
+            part_size,
+            sha256: digests.sha256.clone(),
+            src_mtime,
+            enc: "none".to_string(),
+            parts: plan
+                .parts
+                .iter()
+                .map(|part| {
+                    part.msg
+                        .map(|msg| SplitPart {
+                            i: part.i,
+                            msg,
+                            size: part.size,
+                            sha256: part.sha256.clone(),
+                        })
+                        .ok_or_else(|| "A split part was not published".to_string())
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        let manifest_bytes = manifest.to_json_bytes()?;
+        let manifest_len = manifest_bytes.len() as u64;
+        let manifest_id = send_document(
+            &env,
+            || {
+                let bytes = manifest_bytes.clone();
+                Box::pin(async move { Ok(std::io::Cursor::new(bytes)) })
+            },
+            manifest_len,
+            manifest_document_name(&file_name),
+            String::new(),
+            None,
+            &mut cancel_rx,
+            &upload_id,
+            "manifest",
+            0,
+        )
+        .await?;
+
+        crate::file_inventory::changed(&account, folder_id, &[])?;
+        reservation.commit();
+        discard_plan(&account, &plan_key).await;
+        emit(100, total_size);
+        Ok(manifest_id.to_string())
+    }
+
+    // ---------------------------------------------------------------------------
+    // Download
+    // ---------------------------------------------------------------------------
+
+    /// Free bytes on the volume that will hold `path`, if the platform says.
+    fn free_space(path: &std::path::Path) -> Option<u64> {
+        let probe = path
+            .ancestors()
+            .find(|candidate| candidate.exists())
+            .and_then(|candidate| candidate.canonicalize().ok())?;
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        disks
+            .list()
+            .iter()
+            .filter(|disk| probe.starts_with(disk.mount_point()))
+            .max_by_key(|disk| disk.mount_point().as_os_str().len())
+            .map(|disk| disk.available_space())
+    }
+
+    /// Download a split file into one private staging file, verifying each part's
+    /// size and SHA-256 as it lands and the whole file at the end. The
+    /// destination is touched only by the final atomic publish; any mismatch
+    /// deletes the staging file and returns an error.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn download_split(
+        manifest: SplitManifest,
+        peer: Peer,
+        client: grammers_client::Client,
+        destination: std::path::PathBuf,
+        tid: String,
+        collision_policy: DownloadCollisionPolicy,
+        account: AccountGuard,
+        app_handle: tauri::AppHandle,
+        state: State<'_, TelegramState>,
+        bw_state: State<'_, Arc<BandwidthManager>>,
+        net_config: State<'_, Arc<NetworkConfig>>,
+    ) -> Result<String, String> {
+        let total_size = manifest.total_size;
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| format!("Failed to create download directory: {error}"))?;
+        if let Some(free) = free_space(parent) {
+            if free < total_size {
+                return Err(format!(
+                "[DISK_FULL] Not enough free space: {total_size} bytes are needed, {free} are available"
+            ));
+            }
+        } else {
+            log::warn!("Could not determine free disk space; continuing without the pre-check");
+        }
+
+        // Every part must exist and match before any byte is written.
+        let part_messages = fetch_part_messages(&client, &peer, &manifest).await?;
+        account.validate()?;
+
+        let mut reservation = BandwidthReservation::download(bw_state.inner().clone(), total_size)?;
+        let emit = |bytes: u64, speed: u64| {
+            if !tid.is_empty() {
+                let percent = ((bytes as f64 / total_size as f64) * 100.0).min(100.0) as u8;
+                let _ = app_handle.emit(
+                    "download-progress",
+                    ProgressPayload {
+                        id: tid.clone(),
+                        percent,
+                        uploaded_bytes: bytes,
+                        total_bytes: total_size,
+                        speed_bytes_per_sec: speed,
+                    },
+                );
+            }
+        };
+        emit(0, 0);
+
+        let partial_path = download_partial_path(&destination)?;
+        let private_file = create_private_partial_file(&partial_path)
+            .map_err(|error| format!("Failed to create secure download staging file: {error}"))?;
+        let mut partial_guard = PartialFileGuard::new(partial_path.clone());
+        let mut file = tokio::fs::File::from_std(private_file);
+
+        let mut whole = Sha256::new();
+        let mut written_total: u64 = 0;
+        let mut last_emit = std::time::Instant::now();
+        let mut last_emit_bytes = 0u64;
+        for (part, message) in manifest.parts.iter().zip(&part_messages) {
+            let media = message
+                .media()
+                .ok_or_else(|| format!("[SPLIT_INCOMPLETE] Part {} has no media", part.i + 1))?;
+            let mut part_hash = Sha256::new();
+            let mut part_written: u64 = 0;
+            let mut iter = client.iter_download(&media);
+            let mut chunk_retry_budget = net_config.retry_attempts();
+            let mut chunks_received: i32 = 0;
+            while let Some(chunk) = iter.next().await.transpose() {
+                if state.cancelled_transfers.read().await.contains(&tid) {
+                    state.cancelled_transfers.write().await.remove(&tid);
+                    return Err("Transfer cancelled".to_string());
+                }
+                let bytes = match chunk {
+                    Ok(bytes) => {
+                        chunk_retry_budget = net_config.retry_attempts();
+                        chunks_received += 1;
+                        bytes
+                    }
+                    Err(error) => {
+                        let error = map_error(&error);
+                        if chunk_retry_budget > 0 {
+                            chunk_retry_budget -= 1;
+                            log::warn!("Split download chunk error (retries left: {chunk_retry_budget}): {error}");
+                            let delay = backoff_ms(
+                                0,
+                                net_config.retry_base_backoff_ms(),
+                                net_config.retry_max_backoff_ms(),
+                            );
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            // The iterator is spent after an error: resume after
+                            // the chunks already received for THIS part.
+                            iter = client.iter_download(&media).skip_chunks(chunks_received);
+                            continue;
+                        }
+                        return Err(format!("Download chunk error: {error}"));
+                    }
+                };
+                pace_download(&net_config, &account, &state, &tid, bytes.len()).await?;
+                tokio::io::AsyncWriteExt::write_all(&mut file, &bytes)
+                    .await
+                    .map_err(|error| format!("Failed to write download staging file: {error}"))?;
+                part_hash.update(&bytes);
+                whole.update(&bytes);
+                part_written += bytes.len() as u64;
+                written_total += bytes.len() as u64;
+                let now = std::time::Instant::now();
+                let elapsed = now.duration_since(last_emit).as_secs_f64();
+                if elapsed >= 0.25 {
+                    let speed = ((written_total - last_emit_bytes) as f64 / elapsed) as u64;
+                    emit(written_total, speed);
+                    last_emit = now;
+                    last_emit_bytes = written_total;
+                }
+            }
+            if part_written != part.size {
+                return Err(format!(
+                "[SPLIT_VERIFY_FAILED] Part {} of {}: expected {} bytes, received {part_written}",
+                part.i + 1,
+                manifest.parts.len(),
+                part.size
+            ));
+            }
+            let actual = format!("{:x}", part_hash.finalize());
+            if actual != part.sha256 {
+                return Err(format!(
+                "[SPLIT_VERIFY_FAILED] Part {} of {} failed its SHA-256 check; nothing was saved",
+                part.i + 1,
+                manifest.parts.len()
+            ));
+            }
+        }
+
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(|error| format!("Failed to flush downloaded file: {error}"))?;
+        file.sync_all()
+            .await
+            .map_err(|error| format!("Failed to sync downloaded file: {error}"))?;
+        drop(file);
+
+        let on_disk = tokio::fs::metadata(&partial_path)
+            .await
+            .map_err(|error| format!("Downloaded file missing before save: {error}"))?
+            .len();
+        if on_disk != written_total || written_total != total_size {
+            return Err(format!(
+            "[SPLIT_VERIFY_FAILED] Expected {total_size} bytes, staged {on_disk} (streamed {written_total}); nothing was saved"
+        ));
+        }
+        if format!("{:x}", whole.finalize()) != manifest.sha256 {
+            return Err("[SPLIT_VERIFY_FAILED] The reassembled file failed its SHA-256 check; nothing was saved".into());
+        }
+
+        account.validate()?;
+        let publication = publish_download_file(
+            partial_path.clone(),
+            destination.clone(),
+            collision_policy,
+            Some(account.clone()),
+        )
+        .await?;
+        if publication.outcome == DownloadOutcome::Saved {
+            partial_guard.disarm();
+        }
+        emit(total_size, 0);
+        reservation.commit();
+        publication.response()
+    }
+
+    // ---------------------------------------------------------------------------
+    // Delete / rename
+    // ---------------------------------------------------------------------------
+
+    /// Delete a split file: the manifest and every part. Parts that are already
+    /// gone are tolerated (and logged); the manifest is deleted last so an
+    /// interrupted delete never leaves a listed file with missing parts.
+    pub(crate) async fn delete_split(
+        client: &grammers_client::Client,
+        peer: &Peer,
+        manifest: &SplitManifest,
+        manifest_id: i32,
+    ) -> Result<(), String> {
+        let mut deleted = 0usize;
+        let part_ids = manifest.part_message_ids();
+        for chunk in part_ids.chunks(100) {
+            deleted += client
+                .delete_messages(peer, chunk)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        if deleted != part_ids.len() {
+            log::warn!(
+                "Split delete: {} of {} parts were already gone",
+                part_ids.len() - deleted.min(part_ids.len()),
+                part_ids.len()
+            );
+        }
+        client
+            .delete_messages(peer, &[manifest_id])
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Rename a split file by editing the manifest IN PLACE (same message, same
+    /// id): the JSON `name` becomes the last path component of `new_name` and the
+    /// caption becomes `new_name` exactly as given (Folder Sync passes a relative
+    /// path, which must stay a caption while the manifest keeps the real file
+    /// name). The new manifest document replaces the old media through
+    /// `messages.editMessage`.
+    ///
+    /// UNVERIFIED LIVE: Telegram accepting an `InputMediaUploadedDocument` edit
+    /// on a document message in a forum supergroup / channel has not been
+    /// exercised against a real account. If Telegram refuses, this fails loudly
+    /// and changes nothing; it never deletes and re-sends, because that would
+    /// change the logical file id.
+    pub(crate) async fn rename_split(
+        client: &grammers_client::Client,
+        peer: &Peer,
+        mut manifest: SplitManifest,
+        manifest_id: i32,
+        new_name: &str,
+        account: &AccountGuard,
+    ) -> Result<(), String> {
+        let leaf = new_name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|leaf| !leaf.is_empty())
+            .ok_or("The new name is empty")?
+            .to_owned();
+        let input_peer: tl::enums::InputPeer = grammers_session::types::PeerRef::from(peer).into();
+        let media = if leaf != manifest.name {
+            manifest.name = leaf.clone();
+            let bytes = manifest.to_json_bytes()?;
+            let mut cursor = std::io::Cursor::new(bytes.clone());
+            let uploaded = client
+                .upload_stream(&mut cursor, bytes.len(), manifest_document_name(&leaf))
+                .await
+                .map_err(map_error)?;
+            Some(tl::enums::InputMedia::UploadedDocument(
+                upload_publication::document(uploaded, None),
+            ))
+        } else {
+            None
+        };
+        account.validate()?;
+        client
+            .invoke(&tl::functions::messages::EditMessage {
+                peer: input_peer,
+                id: manifest_id,
+                no_webpage: false,
+                invert_media: false,
+                message: Some(new_name.to_owned()),
+                media,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                quick_reply_shortcut_id: None,
+                schedule_repeat_period: None,
+            })
+            .await
+            .map_err(|error| format!("Failed to rename split file: {error}"))?;
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    fn _assert_part_sink_in_scope<S: crate::resumable_upload::PartSink>(_: &S) {}
+} // mod split

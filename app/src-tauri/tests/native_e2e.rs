@@ -85,6 +85,14 @@ impl Backend {
         if root.join(".video-upload-helper-root-path").exists() {
             command.env("PATH", root);
         }
+        if root.join(".split-e2e-sizes").exists() {
+            // Env-small split sizes for E2E: 1 MiB cap, 256 KiB parts. The
+            // production sizes (2 GB cap, 1.9 GB parts) would make fixtures
+            // absurd; every split test uses these same values.
+            command
+                .env("TD_SPLIT_CAP_BYTES", "1048576")
+                .env("TD_SPLIT_PART_SIZE", "262144");
+        }
         let mut child = command
             .arg(root)
             .stdin(Stdio::piped())
@@ -383,9 +391,9 @@ fn database_upgrade_preserves_legacy_rows_and_backup_across_process_restarts() {
         )).unwrap();
     drop(database);
     let mut app = Backend::start(&fixture.0);
-    assert_eq!(app.ok(json!({"command":"database"}))["version"], 4);
+    assert_eq!(app.ok(json!({"command":"database"}))["version"], 5);
     app.stop();
-    let backup = fixture.path("shares.db.pre-migration-v4");
+    let backup = fixture.path("shares.db.pre-migration-v5");
     assert!(backup.is_file());
     let backup_database = sqlite::open(backup).unwrap();
     let mut query = backup_database
@@ -401,7 +409,7 @@ fn database_upgrade_preserves_legacy_rows_and_backup_across_process_restarts() {
     drop(integrity);
     drop(backup_database);
     let mut app = Backend::start(&fixture.0);
-    assert_eq!(app.ok(json!({"command":"database"}))["version"], 4);
+    assert_eq!(app.ok(json!({"command":"database"}))["version"], 5);
     app.stop();
     let database = sqlite::open(fixture.path("shares.db")).unwrap();
     let mut query = database
@@ -1193,6 +1201,271 @@ fn sync_plans_real_folders_names_photos_uniquely_and_adopts_matching_files_only_
     assert!(app
         .failure(json!({"command":"sync_cycle","pairId":pair,"remoteFiles":duplicate}))
         .contains("Multiple Telegram messages map to the same sync path 'same.bin'"));
+    app.stop();
+}
+
+#[test]
+fn split_plan_and_reassemble_round_trip() {
+    let fixture = Fixture::new();
+    // 2,500,000 bytes: over the 1 MiB E2E split cap, 10 parts at 256 KiB.
+    let bytes: Vec<u8> = (0..2_500_000).map(|i| (i % 251) as u8).collect();
+    fixture.write("big.bin", &bytes);
+    fixture.write(".split-e2e-sizes", b"1MiB cap, 256KiB parts\n");
+
+    let mut app = Backend::start(&fixture.0);
+    let plan = app.ok(json!({"command":"split_plan","file":"big.bin","name":"big.bin","mime":"application/octet-stream"}));
+    assert_eq!(plan["totalSize"], 2_500_000);
+    assert_eq!(plan["partSize"], 262_144);
+    assert_eq!(plan["partCount"], 10);
+    assert_eq!(plan["parts"].as_array().unwrap().len(), 10);
+    assert_eq!(plan["parts"][0]["size"], 262_144);
+    assert_eq!(plan["parts"][9]["size"], 140_704);
+    assert!(plan["sha256"].as_str().unwrap().len() == 64);
+    assert!(plan["parts"][0]["sha256"].as_str().unwrap().len() == 64);
+    let manifest = plan["manifest"].as_str().unwrap().to_string();
+    assert!(manifest.ends_with(".td-split.json"));
+    assert!(fixture
+        .read(&manifest)
+        .starts_with(b"{\"format\":\"TDSPLIT1\""));
+
+    // A file under the cap is not a split plan at all.
+    fixture.write("small.bin", b"small");
+    assert!(app
+        .failure(json!({"command":"split_plan","file":"small.bin","name":"small.bin"}))
+        .contains("split cap"));
+
+    let done = app.ok(
+        json!({"command":"split_reassemble","manifest":manifest,"destination":"big-restored.bin"}),
+    );
+    assert_eq!(done["bytes"], 2_500_000);
+    assert_eq!(done["sha256"], plan["sha256"]);
+    assert_eq!(fixture.read("big-restored.bin"), bytes);
+    app.stop();
+}
+
+#[test]
+fn split_reassemble_refuses_tampered_part_and_manifest() {
+    let fixture = Fixture::new();
+    // 1,200,000 bytes: over the 1 MiB E2E split cap, 5 parts at 256 KiB.
+    let bytes: Vec<u8> = (0..1_200_000).map(|i| (i % 251) as u8).collect();
+    fixture.write("big.bin", &bytes);
+    fixture.write(".split-e2e-sizes", b"1MiB cap, 256KiB parts\n");
+
+    let mut app = Backend::start(&fixture.0);
+    let plan = app.ok(json!({"command":"split_plan","file":"big.bin","name":"big.bin"}));
+    assert_eq!(plan["partCount"], 5);
+    let manifest = plan["manifest"].as_str().unwrap().to_string();
+
+    // Flip one byte in part 1: its SHA-256 no longer matches the manifest.
+    let part1 = plan["parts"][1]["document"].as_str().unwrap().to_string();
+    let original_part = fixture.read(&part1);
+    let mut tampered = original_part.clone();
+    tampered[0] ^= 0xff;
+    fixture.write(&part1, &tampered);
+    assert!(app
+        .failure(
+            json!({"command":"split_reassemble","manifest":manifest,"destination":"tampered.bin"})
+        )
+        .contains("Split part 1 failed its SHA-256 check"));
+
+    // Restore the part, then lie about the total size in the manifest.
+    fixture.write(&part1, &original_part);
+    let mut manifest_json: Value = serde_json::from_slice(&fixture.read(&manifest)).unwrap();
+    manifest_json["total_size"] = json!(1);
+    fixture.write(&manifest, serde_json::to_vec(&manifest_json).unwrap());
+    assert!(app
+        .failure(
+            json!({"command":"split_reassemble","manifest":manifest,"destination":"tampered.bin"})
+        )
+        .contains("add up to"));
+    app.stop();
+}
+
+#[test]
+fn sync_plans_over_cap_file_as_upload() {
+    let fixture = Fixture::new();
+    let folder = sync_folder(&fixture);
+    // 1.5 MiB: over the 1 MiB E2E split cap, far under Telegram's 2 GB cap —
+    // the planner must still plan it as an upload; the split happens at
+    // upload time, not in the plan.
+    std::fs::write(folder.join("big.bin"), vec![7u8; 1_500_000]).unwrap();
+    std::fs::write(folder.join("small.txt"), b"small").unwrap();
+    fixture.write(".split-e2e-sizes", b"1MiB cap, 256KiB parts\n");
+
+    let mut app = Backend::start(&fixture.0);
+    app.ok(json!({"command":"database"}));
+    let pair = app.ok(json!({"command":"sync_seed_pair","folder":"library"}))["pairId"]
+        .as_i64()
+        .unwrap();
+    let plan = app.ok(json!({"command":"sync_cycle","pairId":pair,"remoteFiles":[]}));
+    assert_eq!(
+        planned(&plan),
+        planned_pairs(&[("big.bin", "upload"), ("small.txt", "upload")])
+    );
+    app.stop();
+}
+
+#[test]
+fn sync_treats_split_manifest_as_one_logical_file() {
+    let fixture = Fixture::new();
+    let folder = sync_folder(&fixture);
+    // 1.5 MiB: over the 1 MiB E2E split cap (6 parts at 256 KiB), far under
+    // Telegram's 2 GB cap.
+    let bytes: Vec<u8> = (0..1_500_000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(folder.join("big.bin"), &bytes).unwrap();
+    std::fs::write(folder.join("small.txt"), b"small").unwrap();
+    fixture.write("big.bin", &bytes);
+    fixture.write(".split-e2e-sizes", b"1MiB cap, 256KiB parts\n");
+
+    let mut app = Backend::start(&fixture.0);
+    app.ok(json!({"command":"database"}));
+    let pair = app.ok(json!({"command":"sync_seed_pair","folder":"library"}))["pairId"]
+        .as_i64()
+        .unwrap();
+    // A real split plan: the manifest and part names/captions a sync upload
+    // would have produced for this file.
+    let plan = app.ok(
+        json!({"command":"split_plan","file":"big.bin","name":"big.bin","mime":"application/octet-stream"}),
+    );
+    assert_eq!(plan["partCount"], 6);
+    let manifest_name = plan["manifest"].as_str().unwrap().to_string();
+    let manifest_json: Value = serde_json::from_slice(&fixture.read(&manifest_name)).unwrap();
+    let manifest_bytes = fixture.read(&manifest_name).len() as u64;
+    let upload_id = plan["uploadId"].as_str().unwrap();
+    let mut remote_files = vec![json!({
+        "messageId": 999,
+        "caption": "big.bin",
+        "documentName": manifest_name,
+        "mediaId": 9999,
+        "fileSize": manifest_bytes,
+        "createdAt": 1_700_000_999,
+        "splitManifest": manifest_json,
+    })];
+    for part in plan["parts"].as_array().unwrap() {
+        let i = part["i"].as_u64().unwrap();
+        remote_files.push(json!({
+            "messageId": part["msg"].as_i64().unwrap(),
+            "caption": format!("TDPART:{upload_id}:{i}/6"),
+            "documentName": part["document"].as_str().unwrap(),
+            "mediaId": 9_000 + part["msg"].as_i64().unwrap(),
+            "fileSize": part["size"].as_u64().unwrap(),
+            "createdAt": 1_700_001_000 + i as i64,
+        }));
+    }
+    let remote = Value::Array(remote_files);
+    let plan = app.ok(json!({"command":"sync_cycle","pairId":pair,"remoteFiles":remote}));
+    assert_eq!(plan["localFiles"], 2);
+    assert_eq!(
+        plan["remoteFiles"], 1,
+        "the manifest is one logical file; its parts are not files of their own"
+    );
+    // Same size, different fingerprint: a conflict, like any other
+    // same-size remote file — never a download of the manifest document or
+    // of the part messages.
+    assert_eq!(
+        planned(&plan),
+        planned_pairs(&[("big.bin", "conflict"), ("small.txt", "upload")])
+    );
+    app.stop();
+
+    // With adoption on, the same-size logical file is baselined — the
+    // planner sees the manifest's logical size, not the small manifest
+    // document's size.
+    let mut app = Backend::start(&fixture.0);
+    app.ok(json!({"command":"sync_set_preferences","pairId":pair,"preferences":{"adoptMatchingFiles":true}}));
+    let plan = app.ok(json!({"command":"sync_cycle","pairId":pair,"remoteFiles":remote}));
+    assert_eq!(plan["baselined"], json!(["big.bin"]));
+    assert!(!planned(&plan).iter().any(|(path, _)| path == "big.bin"));
+    app.stop();
+
+    // A manifest whose parts are missing stops the mapping, like the live
+    // scan: the local copy must not be replaced by a file that cannot be
+    // reassembled.
+    let mut app = Backend::start(&fixture.0);
+    let mut incomplete = remote.clone();
+    incomplete.as_array_mut().unwrap().pop();
+    assert!(app
+        .failure(json!({"command":"sync_cycle","pairId":pair,"remoteFiles":incomplete}))
+        .contains("incomplete on Telegram"));
+    app.stop();
+}
+
+#[test]
+fn topics_index_nests_renames_and_deletes_leaves_first() {
+    let fixture = Fixture::new();
+    let mut app = Backend::start(&fixture.0);
+    let index = "topics-index.json";
+
+    let created = app.ok(json!({"command":"topics_index","index":index,"operation":"create","path":"Photos/2024/Trips"}));
+    assert_eq!(created["version"], 1);
+    let created = app.ok(
+        json!({"command":"topics_index","index":index,"operation":"create","path":"Photos/2025"}),
+    );
+    assert_eq!(created["version"], 2);
+    let listed = app.ok(json!({"command":"topics_index","index":index,"operation":"list"}));
+    let paths: Vec<&str> = listed["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|folder| folder["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["Photos", "Photos/2024", "Photos/2024/Trips", "Photos/2025"]
+    );
+    assert_eq!(listed["version"], 2);
+
+    // Renaming a middle node moves its children with it.
+    let renamed = app.ok(json!({"command":"topics_index","index":index,"operation":"rename","path":"Photos/2024","newName":"Archive"}));
+    assert_eq!(renamed["version"], 3);
+    let listed = app.ok(json!({"command":"topics_index","index":index,"operation":"list"}));
+    let paths: Vec<&str> = listed["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|folder| folder["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"Photos/Archive/Trips"));
+    assert!(!paths.contains(&"Photos/2024/Trips"));
+
+    // A missing topic can be marked, but never silently renamed.
+    let marked = app.ok(json!({"command":"topics_index","index":index,"operation":"mark_missing","path":"Photos/2025"}));
+    assert_eq!(marked["version"], 4);
+    let listed = app.ok(json!({"command":"topics_index","index":index,"operation":"list"}));
+    let flagged = listed["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|folder| folder["path"] == "Photos/2025")
+        .unwrap();
+    assert_eq!(flagged["missing"], true);
+    assert!(app
+        .failure(json!({"command":"topics_index","index":index,"operation":"rename","path":"Photos/2025","newName":"New"}))
+        .contains("TOPIC_MISSING"));
+
+    // Delete needs confirmation, and refuses a folder with subfolders.
+    assert!(app
+        .failure(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos/2025"}))
+        .contains("TOPIC_DELETE_NEEDS_CONFIRM"));
+    assert!(app
+        .failure(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos","confirmed":true}))
+        .contains("still has subfolders"));
+
+    // Leaves first, then the parents; the version increments on every write.
+    app.ok(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos/Archive/Trips","confirmed":true}));
+    app.ok(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos/Archive","confirmed":true}));
+    app.ok(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos/2025","confirmed":true}));
+    app.ok(json!({"command":"topics_index","index":index,"operation":"delete","path":"Photos","confirmed":true}));
+    let listed = app.ok(json!({"command":"topics_index","index":index,"operation":"list"}));
+    assert!(listed["folders"].as_array().unwrap().is_empty());
+    assert_eq!(listed["version"], 8);
+    app.stop();
+
+    // The index persists: a fresh backend reads the same version back.
+    let mut app = Backend::start(&fixture.0);
+    let listed = app.ok(json!({"command":"topics_index","index":index,"operation":"list"}));
+    assert!(listed["folders"].as_array().unwrap().is_empty());
+    assert_eq!(listed["version"], 8);
     app.stop();
 }
 

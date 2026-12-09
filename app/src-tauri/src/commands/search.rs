@@ -221,7 +221,9 @@ impl Source for LiveSource {
                     break;
                 }
                 let listing =
-                    match crate::file_inventory::messages(account, state.inner(), folder).await {
+                    match crate::file_inventory::messages(account, state.inner(), folder, None)
+                        .await
+                    {
                         Ok(listing) => listing,
                         Err(error) if error.starts_with("INVENTORY_BUSY:") => {
                             complete = false;

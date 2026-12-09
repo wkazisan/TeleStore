@@ -201,6 +201,8 @@ fn metadata(
         icon_type: "file".into(),
         is_favorite: false,
         is_pinned: false,
+        is_split: false,
+        part_count: None,
     }
 }
 

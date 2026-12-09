@@ -76,6 +76,12 @@ pub struct FileMetadata {
     pub is_favorite: bool,
     #[serde(default)]
     pub is_pinned: bool,
+    /// A split file: one logical file stored as several Telegram documents
+    /// plus a `.td-split.json` manifest. `part_count` is the number of parts.
+    #[serde(default)]
+    pub is_split: bool,
+    #[serde(default)]
+    pub part_count: Option<u32>,
 }
 
 fn default_encryption_state() -> String {

@@ -261,6 +261,7 @@ pub async fn cmd_add_sync_pair(
     db: State<'_, DbConnection>,
     local_path: String,
     channel_id: i64,
+    topic_id: Option<i32>,
     label: Option<String>,
     sync_direction: Option<String>,
     preferences: Option<SyncPreferences>,
@@ -272,6 +273,7 @@ pub async fn cmd_add_sync_pair(
         pair_id: None,
         local_path,
         channel_id,
+        topic_id,
         sync_direction: sync_direction.unwrap_or_else(|| "upload_only".into()),
         preferences: preferences.unwrap_or_default(),
     }
@@ -285,7 +287,7 @@ pub async fn cmd_add_sync_pair(
     let preferences = request.preferences.clone();
     let is_active = is_active.unwrap_or(false);
     let created_at = crate::app_time::unix_seconds();
-    let folder_key = channel_id.to_string();
+    let folder_key = config::folder_key_for(channel_id, topic_id);
     let canonical_for_check = canonical.clone();
     let local_path_for_db = local_path.clone();
     let folder_key_for_db = folder_key.clone();
@@ -298,14 +300,19 @@ pub async fn cmd_add_sync_pair(
         let result = (|| {
         account_for_db.validate()?;
         let mut existing_pairs = connection
-            .prepare("SELECT local_path, channel_id FROM sync_pairs")
+            .prepare("SELECT local_path, channel_id, topic_id FROM sync_pairs")
             .map_err(|error| error.to_string())?;
         while existing_pairs.next().map_err(|error| error.to_string())? == SqliteState::Row {
             let existing_path: String =
                 existing_pairs.read(0).map_err(|error| error.to_string())?;
             let existing_channel: i64 =
                 existing_pairs.read(1).map_err(|error| error.to_string())?;
-            if existing_channel == channel_id {
+            let existing_topic: Option<i64> =
+                existing_pairs.read(2).map_err(|error| error.to_string())?;
+            let existing_topic = existing_topic.and_then(|id| i32::try_from(id).ok());
+            // The mapping key is (channel, topic): several topic mappings may
+            // share one container channel, but the same topic only once.
+            if existing_channel == channel_id && existing_topic == topic_id {
                 return Err("A Telegram channel can be mapped to only one local folder".to_string());
             }
             if sync_paths_overlap(&canonical_for_check, Path::new(&existing_path)) {
@@ -316,19 +323,27 @@ pub async fn cmd_add_sync_pair(
             }
         }
         drop(existing_pairs);
-        let mut channel = connection
-            .prepare("SELECT name FROM folder_metadata WHERE channel_id = ?")
-            .map_err(|error| error.to_string())?;
-        channel
-            .bind((1, channel_id))
-            .map_err(|error| error.to_string())?;
-        if channel.next().map_err(|error| error.to_string())? != SqliteState::Row {
-            return Err("Selected Telegram channel is not in the folder list".to_string());
-        }
-        let fallback_label = channel.read::<String, _>(0).ok();
-        drop(channel);
+        // A topic mapping points at the forum container, which is not a
+        // `[TD]` folder and is not in folder_metadata — its existence is
+        // verified by peer resolution when the sync engine first scans it.
+        let fallback_label = if topic_id.is_some() {
+            None
+        } else {
+            let mut channel = connection
+                .prepare("SELECT name FROM folder_metadata WHERE channel_id = ?")
+                .map_err(|error| error.to_string())?;
+            channel
+                .bind((1, channel_id))
+                .map_err(|error| error.to_string())?;
+            if channel.next().map_err(|error| error.to_string())? != SqliteState::Row {
+                return Err("Selected Telegram channel is not in the folder list".to_string());
+            }
+            let fallback_label = channel.read::<String, _>(0).ok();
+            drop(channel);
+            fallback_label
+        };
         let mut statement = connection.prepare(
-            "INSERT INTO sync_pairs (local_path, channel_id, folder_key, label, sync_direction, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sync_pairs (local_path, channel_id, topic_id, folder_key, label, sync_direction, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         ).map_err(|error| error.to_string())?;
         statement
             .bind((1, local_path_for_db.as_str()))
@@ -337,19 +352,22 @@ pub async fn cmd_add_sync_pair(
             .bind((2, channel_id))
             .map_err(|error| error.to_string())?;
         statement
-            .bind((3, folder_key_for_db.as_str()))
+            .bind::<(usize, Option<i64>)>((3, topic_id.map(i64::from)))
             .map_err(|error| error.to_string())?;
         statement
-            .bind::<(usize, Option<&str>)>((4, label_for_db.as_deref().or(fallback_label.as_deref())))
+            .bind((4, folder_key_for_db.as_str()))
             .map_err(|error| error.to_string())?;
         statement
-            .bind((5, direction_for_db.as_str()))
+            .bind::<(usize, Option<&str>)>((5, label_for_db.as_deref().or(fallback_label.as_deref())))
             .map_err(|error| error.to_string())?;
         statement
-            .bind((6, i64::from(is_active)))
+            .bind((6, direction_for_db.as_str()))
             .map_err(|error| error.to_string())?;
         statement
-            .bind((7, created_at))
+            .bind((7, i64::from(is_active)))
+            .map_err(|error| error.to_string())?;
+        statement
+            .bind((8, created_at))
             .map_err(|error| error.to_string())?;
         statement.next().map_err(|error| error.to_string())?;
         drop(statement);
@@ -375,6 +393,7 @@ pub async fn cmd_add_sync_pair(
         id,
         local_path,
         channel_id,
+        topic_id,
         folder_key,
         label: label.or(fallback_label),
         sync_direction: direction,

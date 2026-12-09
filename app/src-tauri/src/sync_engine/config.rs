@@ -46,6 +46,11 @@ pub struct SyncPair {
     pub id: i64,
     pub local_path: String,
     pub channel_id: i64,
+    /// Forum-topic target inside the single forum container channel, when the
+    /// mapping syncs a topic folder instead of a plain `[TD]` channel.
+    /// `None` is the existing channel behaviour.
+    #[serde(default)]
+    pub topic_id: Option<i32>,
     pub folder_key: String,
     pub label: Option<String>,
     pub sync_direction: String,
@@ -53,6 +58,16 @@ pub struct SyncPair {
     pub created_at: i64,
     pub account_owner: Option<String>,
     pub preferences: SyncPreferences,
+}
+
+/// The cache/tree key for a mapping. A topic mapping must never share a key
+/// with the plain channel mapping — their remote trees are different sets of
+/// messages in the same channel.
+pub fn folder_key_for(channel_id: i64, topic_id: Option<i32>) -> String {
+    match topic_id {
+        Some(topic_id) => format!("{channel_id}:topic:{topic_id}"),
+        None => channel_id.to_string(),
+    }
 }
 
 pub async fn load_settings(db: DbConnection) -> Result<SyncSettings, String> {
@@ -87,16 +102,16 @@ pub async fn load_settings(db: DbConnection) -> Result<SyncSettings, String> {
 pub async fn load_pairs(db: DbConnection, active_only: bool) -> Result<Vec<SyncPair>, String> {
     crate::db::with_connection(db, move |connection| {
     let query = if active_only {
-        "SELECT p.id, p.local_path, p.channel_id, p.folder_key, p.label, p.sync_direction, p.is_active, p.created_at, s.value FROM sync_pairs p LEFT JOIN sync_settings s ON s.key = 'sync_pair_policy:' || p.id WHERE p.is_active = 1 ORDER BY p.id"
+        "SELECT p.id, p.local_path, p.channel_id, p.topic_id, p.folder_key, p.label, p.sync_direction, p.is_active, p.created_at, s.value FROM sync_pairs p LEFT JOIN sync_settings s ON s.key = 'sync_pair_policy:' || p.id WHERE p.is_active = 1 ORDER BY p.id"
     } else {
-        "SELECT p.id, p.local_path, p.channel_id, p.folder_key, p.label, p.sync_direction, p.is_active, p.created_at, s.value FROM sync_pairs p LEFT JOIN sync_settings s ON s.key = 'sync_pair_policy:' || p.id ORDER BY p.id"
+        "SELECT p.id, p.local_path, p.channel_id, p.topic_id, p.folder_key, p.label, p.sync_direction, p.is_active, p.created_at, s.value FROM sync_pairs p LEFT JOIN sync_settings s ON s.key = 'sync_pair_policy:' || p.id ORDER BY p.id"
     };
     let mut statement = connection
         .prepare(query)
         .map_err(|error| error.to_string())?;
     let mut pairs = Vec::new();
     while statement.next().map_err(|error| error.to_string())? == State::Row {
-        let policy = statement.read::<Option<String>, _>(8).ok().flatten()
+        let policy = statement.read::<Option<String>, _>(9).ok().flatten()
             .and_then(|value| serde_json::from_str::<StoredPairPolicy>(&value).ok())
             .unwrap_or_default();
         let policy = match policy.preferences.clone().validated() {
@@ -107,11 +122,12 @@ pub async fn load_pairs(db: DbConnection, active_only: bool) -> Result<Vec<SyncP
             id: statement.read(0).map_err(|error| error.to_string())?,
             local_path: statement.read(1).map_err(|error| error.to_string())?,
             channel_id: statement.read(2).map_err(|error| error.to_string())?,
-            folder_key: statement.read(3).map_err(|error| error.to_string())?,
-            label: statement.read::<Option<String>, _>(4).ok().flatten(),
-            sync_direction: statement.read(5).map_err(|error| error.to_string())?,
-            is_active: statement.read::<i64, _>(6).unwrap_or(0) != 0,
-            created_at: statement.read(7).map_err(|error| error.to_string())?,
+            topic_id: statement.read::<Option<i64>, _>(3).ok().flatten().and_then(|id| i32::try_from(id).ok()),
+            folder_key: statement.read(4).map_err(|error| error.to_string())?,
+            label: statement.read::<Option<String>, _>(5).ok().flatten(),
+            sync_direction: statement.read(6).map_err(|error| error.to_string())?,
+            is_active: statement.read::<i64, _>(7).unwrap_or(0) != 0,
+            created_at: statement.read(8).map_err(|error| error.to_string())?,
             account_owner: policy.account_owner,
             preferences: policy.preferences,
         });

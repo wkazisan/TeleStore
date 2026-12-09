@@ -197,6 +197,7 @@ pub async fn cmd_workspace_index(
         account.validate()?;
         let scan = crate::commands::cmd_get_files(
             folder,
+            None,
             Some(format!("workspace-{}", uuid::Uuid::new_v4())),
             None,
             Some(owner_id.clone()),

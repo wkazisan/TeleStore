@@ -3,7 +3,7 @@ use sqlite::{Connection, State};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const APPLICATION_SCHEMA_VERSION: i64 = 4;
+const APPLICATION_SCHEMA_VERSION: i64 = 5;
 const BASELINE_SCHEMA_VERSION: i64 = 1;
 const ENCRYPTION_SCHEMA_VERSION: i64 = 3;
 const BASELINE_NAME: &str = "baseline_known_schema";
@@ -16,6 +16,13 @@ const FILE_INVENTORY_MIGRATION_DEFINITION: &str = "3:telegram_file_inventory:fil
 
 const SHARE_OWNER_MIGRATION_NAME: &str = "account_owned_share_links";
 const SHARE_OWNER_MIGRATION_DEFINITION: &str = "4:account_owned_share_links:shared_links(owner_id INTEGER NULL);legacy_unowned_links_quarantined";
+
+/// Additive migration 5: a forum-topic target for a folder-sync mapping.
+/// `topic_id` is NULL for the existing channel mappings; a mapping with a
+/// topic syncs that topic inside the single forum container channel instead.
+/// The old migration v2 definition is never changed — this is a new version.
+const SYNC_TOPIC_MIGRATION_NAME: &str = "sync_pair_topic";
+const SYNC_TOPIC_MIGRATION_DEFINITION: &str = "5:sync_pair_topic:sync_pairs(topic_id INTEGER NULL)";
 
 const MIGRATION_LEDGER_SQL: &str = "CREATE TABLE app_schema_migrations (
         version INTEGER PRIMARY KEY,
@@ -277,6 +284,7 @@ pub fn inspect_schema(conn: &Connection) -> Result<SchemaLayout, String> {
         validate_sync_migration(conn, has_sync)?;
         validate_file_inventory_migration(conn, has_file_inventory)?;
         validate_share_owner_migration(conn)?;
+        validate_sync_pair_topic_migration(conn)?;
         if !(has_groups && has_encryption && has_file_activity) {
             return Err(
                 "Managed database is missing tables required by its recorded schema version. No changes were made."
@@ -545,6 +553,80 @@ pub fn install_share_ownership(conn: &Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         statement
             .bind((2, share_owner_checksum().as_str()))
+            .map_err(|e| e.to_string())?;
+        statement
+            .bind((3, crate::app_time::unix_seconds()))
+            .map_err(|e| e.to_string())?;
+        statement
+            .bind((4, env!("CARGO_PKG_VERSION")))
+            .map_err(|e| e.to_string())?;
+        statement.next().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    let result = result.and_then(|()| conn.execute("COMMIT").map_err(|e| e.to_string()));
+    if result.is_err() {
+        let _ = conn.execute("ROLLBACK");
+    }
+    result
+}
+
+fn has_sync_pair_topic(conn: &Connection) -> Result<bool, String> {
+    let mut statement = conn
+        .prepare("SELECT 1 FROM pragma_table_info('sync_pairs') WHERE name='topic_id'")
+        .map_err(|e| e.to_string())?;
+    Ok(matches!(
+        statement.next().map_err(|e| e.to_string())?,
+        State::Row
+    ))
+}
+
+fn sync_pair_topic_checksum() -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(SYNC_TOPIC_MIGRATION_DEFINITION.as_bytes())
+    )
+}
+
+fn validate_sync_pair_topic_migration(conn: &Connection) -> Result<(), String> {
+    let mut statement = conn
+        .prepare("SELECT name, checksum FROM app_schema_migrations WHERE version=5")
+        .map_err(|e| e.to_string())?;
+    let recorded = matches!(statement.next().map_err(|e| e.to_string())?, State::Row);
+    if recorded != has_sync_pair_topic(conn)? {
+        return Err(
+            "Sync-pair topic schema and migration record do not match. No changes were made."
+                .into(),
+        );
+    }
+    if recorded
+        && (statement.read::<String, _>(0).map_err(|e| e.to_string())? != SYNC_TOPIC_MIGRATION_NAME
+            || statement.read::<String, _>(1).map_err(|e| e.to_string())?
+                != sync_pair_topic_checksum())
+    {
+        return Err(
+            "Sync-pair topic migration does not match this build. No changes were made.".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Add the optional forum-topic target to sync mappings. Existing mappings
+/// keep `topic_id` NULL and behave exactly as before.
+pub fn install_sync_pair_topic(conn: &Connection) -> Result<(), String> {
+    validate_sync_pair_topic_migration(conn)?;
+    if has_sync_pair_topic(conn)? {
+        return Ok(());
+    }
+    conn.execute("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    let result = (|| {
+        conn.execute("ALTER TABLE sync_pairs ADD COLUMN topic_id INTEGER")
+            .map_err(|e| e.to_string())?;
+        let mut statement = conn.prepare("INSERT INTO app_schema_migrations(version,name,checksum,applied_at,app_version) VALUES(5,?,?,?,?)").map_err(|e| e.to_string())?;
+        statement
+            .bind((1, SYNC_TOPIC_MIGRATION_NAME))
+            .map_err(|e| e.to_string())?;
+        statement
+            .bind((2, sync_pair_topic_checksum().as_str()))
             .map_err(|e| e.to_string())?;
         statement
             .bind((3, crate::app_time::unix_seconds()))

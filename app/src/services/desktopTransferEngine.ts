@@ -30,6 +30,8 @@ export interface DesktopTransferJob {
     path?: string;
     url?: string;
     folderId: number | null;
+    /** Forum topic the transfer uploads into; null for channel folders / Saved Messages. */
+    topicId?: number | null;
     messageId?: number;
     filename: string;
     savePath?: string;
@@ -63,6 +65,8 @@ export interface DesktopTransferRequest {
     path?: string;
     url?: string;
     folderId: number | null;
+    /** Forum topic the transfer uploads into; null for channel folders / Saved Messages. */
+    topicId?: number | null;
     messageId?: number;
     filename: string;
     savePath?: string;
@@ -99,6 +103,7 @@ export const transferJobToUploadItem = (job: DesktopTransferJob): QueueItem => (
     path: job.path || job.filename,
     url: job.url,
     folderId: job.folderId,
+    topicId: job.topicId ?? null,
     status: uploadStatus(job.status),
     error: job.error,
     errorCategory: job.errorCategory,
@@ -143,6 +148,7 @@ export const uploadItemToTransferRequest = (item: QueueItem): DesktopTransferReq
     path: item.url ? undefined : item.path,
     url: item.url,
     folderId: item.folderId,
+    topicId: item.topicId ?? null,
     filename: item.path.split(/[\\/]/).pop() || item.path,
     protectionMode: item.protection?.mode,
     promptToken: item.protection?.promptToken,

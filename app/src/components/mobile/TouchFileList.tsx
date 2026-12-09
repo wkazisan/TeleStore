@@ -231,6 +231,9 @@ export function TouchFileList({ files, isLoading, onDownload, onDelete, onPrevie
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-telegram-text truncate max-w-[150px] leading-snug">{file.name}</p>
+            {file.is_split && (
+              <span className="rounded bg-telegram-primary/10 px-1 py-0.5 text-[10px] font-medium text-telegram-primary">Split{file.part_count ? ` • ${file.part_count} parts` : ''}</span>
+            )}
             <div className="flex items-center gap-2 mt-1">
               <span className="text-[10px] text-telegram-subtext/80 font-medium font-mono">{file.sizeStr}</span>
               <span className="w-1 h-1 bg-telegram-border rounded-full" />

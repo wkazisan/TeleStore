@@ -47,14 +47,17 @@ export function mergeFileChunk(
   return Array.from(files.values());
 }
 
-export function fileQueryKey(ownerId: string | null, folderId: number | null, view = 'folder') {
+export function fileQueryKey(ownerId: string | null, folderId: number | null, view = 'folder', topicId: number | null = null) {
   // Keep the existing prefix so mutation invalidation also reaches account-scoped queries.
-  return ['files', view, folderId, ownerId] as const;
+  // A topic view is the same folder (the forum container) scoped to one topic.
+  return ['files', view, folderId, topicId, ownerId] as const;
 }
 
 interface FolderRefreshOptions {
   ownerId: string;
   folderId: number | null;
+  /** Forum topic within the folder (the container); null for whole-folder views. */
+  topicId?: number | null;
   requestId: string;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -66,7 +69,7 @@ interface FolderRefreshOptions {
 /** Retain cached rows while streaming. Only the matching, authoritative terminal
  * snapshot can prune them; event delivery order is never a completion signal. */
 export async function refreshFolderFiles(options: FolderRefreshOptions): Promise<TelegramFile[]> {
-  const { ownerId, folderId, requestId, signal, onFiles, onProgress } = options;
+  const { ownerId, folderId, topicId = null, requestId, signal, onFiles, onProgress } = options;
   const files = new Map<number, TelegramFile>();
   let closed = false;
   let unlisten: (() => void) | undefined;
@@ -110,7 +113,7 @@ export async function refreshFolderFiles(options: FolderRefreshOptions): Promise
       check();
       try {
         result = await invoke<FolderLoadResult>('cmd_get_files', {
-          folderId, forcePoll: true, requestId, ownerId,
+          folderId, topicId, forcePoll: true, requestId, ownerId,
         });
         break;
       } catch (error) {

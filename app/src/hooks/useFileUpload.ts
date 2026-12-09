@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { DropUploadResult, DroppedPathValidation, QueueItem, UploadProtectionIntent } from '../types';
+import { DropUploadResult, DroppedPathValidation, QueueItem, UploadProtectionIntent, ActiveTopic } from '../types';
 import { isAndroidPlatform, showFileDialogFallback, pickWithFallback } from '../utils';
 import { useSettings } from '../context/SettingsContext';
 import type { Store } from '@tauri-apps/plugin-store';
@@ -66,6 +66,8 @@ export function useFileUpload(
     androidNetworkAvailable = true,
     androidWaitingReason = 'Waiting for a network connection',
     ownerId?: string,
+    /** Active forum topic folder, if any: uploads go to its container with this topic. */
+    topic?: (ActiveTopic & { containerId: number | null }) | null,
 ) {
     const { t } = useTranslation();
     const ownerRef = useRef(ownerId);
@@ -442,6 +444,7 @@ export function useFileUpload(
                     ownerId: item.ownerId,
                     path: item.path,
                     folderId: item.folderId,
+                    topicId: item.topicId ?? null,
                     transferId: item.id,
                     protectionMode: protection.mode,
                     promptToken: protection.promptToken,
@@ -584,6 +587,19 @@ export function useFileUpload(
     ): Promise<number> => {
         if (!paths || paths.length === 0) return 0;
         if (!isCurrent() || !actionOwnerId || ownerRef.current !== actionOwnerId) throw new Error("ACCOUNT_CHANGED");
+        // A topic folder is the forum container plus a topic: resolve the lazy
+        // topic (creating it on first file) and target the container with it.
+        let effectiveFolderId = destinationFolderId;
+        let effectiveTopicId: number | null = null;
+        if (topic && topic.containerId !== null) {
+            try {
+                effectiveTopicId = topic.topicId ?? await invoke<number>('cmd_resolve_topic_for_path', { path: topic.path, ownerId: actionOwnerId });
+                effectiveFolderId = topic.containerId;
+            } catch (error) {
+                toast.error(userFacingError(error, t));
+                return 0;
+            }
+        }
         const protection = await chooseAndStageProtection(paths.length);
         if (!protection) return 0;
         const preparedPaths: Array<{ path: string; androidStaged: boolean }> = [];
@@ -608,7 +624,8 @@ export function useFileUpload(
             ownerId: actionOwnerId,
             path: prepared.path,
             androidStaged: prepared.androidStaged || undefined,
-            folderId: destinationFolderId,
+            folderId: effectiveFolderId,
+            topicId: effectiveTopicId,
             status: 'pending' as const,
             protection: protection[index],
             videoUploadMode: effectiveVideoUploadMode(

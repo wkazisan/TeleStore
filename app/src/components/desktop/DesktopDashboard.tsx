@@ -20,7 +20,7 @@ import {
 } from '@dnd-kit/core';
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 
-import { TelegramFile, BandwidthStats, type SmartView, type StorageInsightResult } from '../../types';
+import { TelegramFile, BandwidthStats, ActiveTopic, type SmartView, type StorageInsightResult } from '../../types';
 import { formatBytes, isMediaFile, isPdfFile, isArchiveFile, isImageFile, copyToClipboard } from '../../utils';
 
 // Components
@@ -33,8 +33,6 @@ import { ExternalDropBlocker } from './dashboard/ExternalDropBlocker';
 import type { SettingsTab } from './dashboard/SettingsModal';
 import { RenameFileModal } from './dashboard/RenameFileModal';
 import { DesktopAdBanner } from './dashboard/DesktopAdBanner';
-import { KeyboardShortcutsDialog } from './dashboard/KeyboardShortcutsDialog';
-import { DriveConceptTour } from './dashboard/DriveConceptTour';
 import { LazyFeatureBoundary } from '../shared/LazyFeatureBoundary';
 import { SyncDashboard } from './sync/SyncDashboard';
 import { Files, Link, Copy, Check, X, Loader2, Share2 } from 'lucide-react';
@@ -43,6 +41,8 @@ import { Files, Link, Copy, Check, X, Loader2, Share2 } from 'lucide-react';
 import { useTelegramConnection } from '../../hooks/useTelegramConnection';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { useFileUpload } from '../../hooks/useFileUpload';
+import { useTopicFolders } from '../../hooks/useTopicFolders';
+import { useConfirm } from '../../context/ConfirmContext';
 import { useFileDownload } from '../../hooks/useFileDownload';
 import { useFileSharing } from '../../hooks/useFileSharing';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
@@ -69,6 +69,10 @@ const LazySettingsModal = lazy(() => import('./dashboard/SettingsModal').then((m
 const SupporterOfferDialog = lazy(() => import('../shared/SupporterOfferDialog').then(module => ({ default: module.SupporterOfferDialog })));
 const LazyHelpCenterDialog = lazy(() => import('./dashboard/HelpCenterDialog').then((module) => ({ default: module.HelpCenterDialog })));
 const LazyWorkspaceHub = lazy(() => import('../workspace/WorkspaceHub').then(module => ({ default: module.WorkspaceHub })));
+// First-run tour and shortcuts dialog load on demand, like the other
+// dialogs above, so the desktop route stays under its bundle budget.
+const LazyDriveConceptTour = lazy(() => import('./dashboard/DriveConceptTour').then((module) => ({ default: module.DriveConceptTour })));
+const LazyKeyboardShortcutsDialog = lazy(() => import('./dashboard/KeyboardShortcutsDialog').then((module) => ({ default: module.KeyboardShortcutsDialog })));
 
 export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const queryClient = useQueryClient();
@@ -97,7 +101,14 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         void listen<{ ownerId: string; folderId: number | null }>('file-inventory-changed', ({ payload }) => {
             if (closed || payload.ownerId !== accountId) return;
             clearImageMemoryCaches();
-            void queryClient.invalidateQueries({ queryKey: fileQueryKey(payload.ownerId, payload.folderId), exact: true });
+            // Prefix-invalidate every view of this folder, including topic views
+            // (fileQueryKey carries the topic id as its 4th element).
+            void queryClient.invalidateQueries({
+                predicate: (query) => {
+                    const key = query.queryKey;
+                    return key[0] === 'files' && key[1] === 'folder' && key[2] === payload.folderId && key[key.length - 1] === payload.ownerId;
+                },
+            });
         }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; });
         return () => { closed = true; stop?.(); };
     }, [accountId, queryClient]);
@@ -132,6 +143,28 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [supporterOfferTrigger, setSupporterOfferTrigger] = useState<SupporterPromptTrigger | null>(null);
     const [createFolderRequest, setCreateFolderRequest] = useState(0);
     const [activeSmartView, setActiveSmartView] = useState<SmartView | null>('recents');
+    /** Active forum topic folder, if any: the file list is the container scoped to this topic. */
+    const [activeTopic, setActiveTopic] = useState<ActiveTopic | null>(null);
+    const {
+        container: topicContainer,
+        topicFolders,
+        ensureContainer: ensureTopicContainer,
+        createFolder: createTopicFolder,
+        renameFolder: renameTopicFolder,
+        deleteFolder: deleteTopicFolder,
+    } = useTopicFolders(accountId);
+    /** Topic id the file list is scoped to; null for whole-folder views. */
+    const effectiveTopicId = activeTopic?.topicId ?? null;
+    const { confirm } = useConfirm();
+
+    // A topic is only valid while its container is the active folder; any other
+    // navigation (channel, Saved Messages, smart view) clears it.
+    useEffect(() => {
+        if (activeTopic && topicContainer && activeFolderId !== topicContainer.id) setActiveTopic(null);
+    }, [activeFolderId, activeTopic, topicContainer]);
+    useEffect(() => {
+        if (activeSmartView !== null) setActiveTopic(null);
+    }, [activeSmartView]);
     const [insightSummary, setInsightSummary] = useState<{ scope: string; count: number; complete: boolean } | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
     const [searchFilters, setSearchFilters] = useState<FileSearchFilters>(DEFAULT_SEARCH_FILTERS);
@@ -139,7 +172,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const searchResults = search.results;
     const [folderSyncProgress, setFolderSyncProgress] = useState({ active: false, count: 0 });
     const fileLoadSequenceRef = useRef(0);
-    const fileLoadScope = JSON.stringify([accountId, activeSmartView, activeFolderId]);
+    const fileLoadScope = JSON.stringify([accountId, activeSmartView, activeFolderId, activeTopic?.path ?? null, effectiveTopicId]);
     const fileLoadScopeRef = useRef({ key: fileLoadScope, generation: 0 });
     if (fileLoadScopeRef.current.key !== fileLoadScope) {
         fileLoadScopeRef.current = { key: fileLoadScope, generation: fileLoadScopeRef.current.generation + 1 };
@@ -264,7 +297,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     }, []);
 
     const { data: allFiles = [], isLoading, error } = useQuery({
-        queryKey: fileQueryKey(accountId, activeFolderId, activeSmartView ?? 'folder'),
+        queryKey: fileQueryKey(accountId, activeFolderId, activeSmartView ?? 'folder', effectiveTopicId),
         queryFn: async ({ signal }) => {
             if (!accountId) throw new Error('ACCOUNT_REQUIRED');
             const requestSequence = ++fileLoadSequenceRef.current;
@@ -293,10 +326,14 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 check();
                 return localFiles.map((file) => ({ ...file, sizeStr: formatBytes(file.size), type: 'file' as const }));
             }
-            const queryKey = fileQueryKey(accountId, activeFolderId);
+            // A lazy topic with no Telegram topic yet has no messages; never
+            // fall through to a whole-container listing.
+            if (activeTopic && activeTopic.topicId === null) return [];
+            const queryKey = fileQueryKey(accountId, activeFolderId, 'folder', effectiveTopicId);
             return refreshFolderFiles({
                 ownerId: accountId,
                 folderId: activeFolderId,
+                topicId: effectiveTopicId,
                 requestId: `desktop-${crypto.randomUUID()}`,
                 signal,
                 isCurrent,
@@ -324,11 +361,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         await handleSyncFolders();
         if (activeSmartView === null) {
             await queryClient.invalidateQueries({
-                queryKey: fileQueryKey(accountId, activeFolderId),
+                queryKey: fileQueryKey(accountId, activeFolderId, 'folder', effectiveTopicId),
                 exact: true,
             });
         }
-    }, [accountId, activeFolderId, activeSmartView, handleSyncFolders, queryClient]);
+    }, [accountId, activeFolderId, activeSmartView, effectiveTopicId, handleSyncFolders, queryClient]);
 
     const { data: bandwidth } = useQuery({
         queryKey: ['bandwidth'],
@@ -338,7 +375,59 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     });
 
 
-    const { uploadQueue, handleManualUpload, handleFolderUpload, handleDropUpload, handleUrlUpload, clearFinished: clearUploads, cancelAll: cancelUploads, pauseAll: pauseUploads, resumeAll: resumeUploads, cancelItem: cancelUploadItem, retryItem: retryUploadItem, retryFailed: retryFailedUploads, retryingFailed: retryingFailedUploads } = useFileUpload(activeFolderId, store, undefined, undefined, accountId ?? undefined);
+    const { uploadQueue, handleManualUpload, handleFolderUpload, handleDropUpload, handleUrlUpload, clearFinished: clearUploads, cancelAll: cancelUploads, pauseAll: pauseUploads, resumeAll: resumeUploads, cancelItem: cancelUploadItem, retryItem: retryUploadItem, retryFailed: retryFailedUploads, retryingFailed: retryingFailedUploads } = useFileUpload(activeFolderId, store, undefined, undefined, accountId ?? undefined, activeTopic ? { ...activeTopic, containerId: topicContainer?.id ?? null } : null);
+
+    const handleSelectTopic = useCallback((topic: ActiveTopic | null) => {
+        setActiveSmartView(null);
+        if (topic && topicContainer) setActiveFolderId(topicContainer.id);
+        setActiveTopic(topic);
+    }, [setActiveFolderId, topicContainer]);
+
+    const handleEnsureTopicContainer = useCallback(async () => {
+        try {
+            const container = await ensureTopicContainer();
+            setActiveSmartView(null);
+            setActiveFolderId(container.id);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+        }
+    }, [ensureTopicContainer, setActiveFolderId]);
+
+    const handleCreateTopicFolder = useCallback(async (path: string) => {
+        try {
+            await createTopicFolder(path);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+            throw error;
+        }
+    }, [createTopicFolder]);
+
+    const handleRenameTopicFolder = useCallback(async (path: string, newName: string) => {
+        try {
+            await renameTopicFolder(path, newName);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+            throw error;
+        }
+    }, [renameTopicFolder]);
+
+    const handleDeleteTopicFolder = useCallback(async (path: string, name: string) => {
+        if (!await confirm({
+            title: name,
+            message: t('cleanup.status.deleted'),
+            confirmText: t('common.delete'),
+            variant: 'danger',
+        })) return;
+        try {
+            await deleteTopicFolder(path);
+            if (activeTopic && (activeTopic.path === path || activeTopic.path.startsWith(`${path}/`))) {
+                setActiveTopic(null);
+                setActiveFolderId(null);
+            }
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+        }
+    }, [activeTopic, confirm, deleteTopicFolder, setActiveFolderId, t]);
     const { downloadQueue, queueDownload, queueBulkDownload, clearFinished: clearDownloads, cancelAll: cancelDownloads, pauseAll: pauseDownloads, resumeAll: resumeDownloads, cancelItem: cancelDownloadItem, retryItem: retryDownloadItem } = useFileDownload(store, undefined, undefined, accountId ?? undefined);
 
     const showSupporterOffer = useSupporterPrompt(
@@ -527,6 +616,12 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     });
 
     const handlePreview = (file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => {
+        // Split files are download-only: their bytes live in several Telegram
+        // documents, so no player, PDF viewer or preview can stream them.
+        if (file.is_split) {
+            queueDownload(file.id, file.name, sourceFolder(file, activeFolderId), file.size);
+            return;
+        }
         setLocalPreview(localPath ? { key: previewFileKey(file), path: localPath } : null);
         if (localPath && !isMediaFile(file.name) && !isPdfFile(file.name) && !isImageFile(file.name)) {
             setPlayingFile(null); setPreviewFile(null); setPdfFile(null); setArchiveViewFile(null);
@@ -732,7 +827,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             old: t('common.old_files'),
             duplicates: t('common.duplicates'),
         } as const)[activeSmartView]
-        : currentFolderName;
+        : (activeTopic ? activeTopic.path : currentFolderName);
 
     const updateActivityFlag = useCallback(async (file: TelegramFile, flag: 'favorite' | 'pinned') => {
         if (!accountId) return;
@@ -893,6 +988,14 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 createFolderRequest={createFolderRequest}
                 activeSmartView={activeSmartView}
                 onSmartViewChange={setActiveSmartView}
+                topicFolders={topicFolders}
+                topicContainer={topicContainer}
+                activeTopic={activeTopic}
+                onSelectTopic={handleSelectTopic}
+                onEnsureTopicContainer={handleEnsureTopicContainer}
+                onCreateTopicFolder={handleCreateTopicFolder}
+                onRenameTopicFolder={handleRenameTopicFolder}
+                onDeleteTopicFolder={handleDeleteTopicFolder}
             />
 
             <section aria-label={currentViewName} className="flex min-w-0 flex-1 flex-col">
@@ -1047,13 +1150,13 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 </LazyFeatureBoundary>
             )}
 
-            {showShortcuts && <KeyboardShortcutsDialog onClose={() => setShowShortcuts(false)} />}
+            {showShortcuts && <LazyFeatureBoundary><LazyKeyboardShortcutsDialog onClose={() => setShowShortcuts(false)} /></LazyFeatureBoundary>}
 
             {settingsLoaded && supporterStatus.state !== 'loading' && !settings.driveTourSeen && (
-                <DriveConceptTour
+                <LazyFeatureBoundary><LazyDriveConceptTour
                     onFinish={() => updateSetting('driveTourSeen', true)}
                     onOpenHelp={() => { updateSetting('driveTourSeen', true); setShowHelp(true); }}
-                />
+                /></LazyFeatureBoundary>
             )}
 
             {showHelp && <LazyFeatureBoundary><LazyHelpCenterDialog onClose={() => setShowHelp(false)} /></LazyFeatureBoundary>}

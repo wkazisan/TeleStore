@@ -400,6 +400,10 @@ pub(crate) fn init_db_at(dir: &std::path::Path) -> Result<DbConnection, String> 
         db_migrations::install_share_ownership(&conn)
     })?;
 
+    retry_initialization_step("sync-pair topic migration", || {
+        db_migrations::install_sync_pair_topic(&conn)
+    })?;
+
     log::info!("SQLite database initialized successfully using sqlite crate.");
     Ok(Arc::new(Mutex::new(conn)))
 }

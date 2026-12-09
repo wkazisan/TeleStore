@@ -1,5 +1,5 @@
 import { lazy, useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { Folder, Download, Menu, LogOut, RefreshCw, UploadCloud, MoreVertical, Trash2, Pencil, Globe, Shield, Lock, ChevronDown, Share2, Link, Copy, Check, X, Loader2, Wifi, Activity, Zap, Eye, EyeOff, HelpCircle, ExternalLink, Pause, Play, RotateCcw, CheckCircle2, Database, Heart } from 'lucide-react';
+import { Folder, Download, Menu, LogOut, RefreshCw, UploadCloud, MoreVertical, Trash2, Pencil, Globe, Shield, Lock, ChevronDown, Share2, Link, Copy, Check, X, Loader2, Wifi, Activity, Zap, Eye, EyeOff, HelpCircle, ExternalLink, Pause, Play, RotateCcw, CheckCircle2, Database, Heart, Plus, Hash, MessagesSquare } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
@@ -19,12 +19,13 @@ import { SupporterOfferDialog } from '../shared/SupporterOfferDialog';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useTelegramConnection } from '../../hooks/useTelegramConnection';
 import { useFileUpload } from '../../hooks/useFileUpload';
+import { useTopicFolders } from '../../hooks/useTopicFolders';
 import { useFileDownload } from '../../hooks/useFileDownload';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { formatBytes, isMediaFile, isPdfFile, isImageFile, nativeShareOrCopy, copyToClipboard } from '../../utils';
 import { LazyFeatureBoundary } from '../shared/LazyFeatureBoundary';
 import { useTheme } from '../../context/ThemeContext';
-import { TelegramFile, TelegramFolder, ShareInfo, BandwidthStats } from '../../types';
+import { TelegramFile, TelegramFolder, ShareInfo, BandwidthStats, ActiveTopic, TopicFolder } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
 import { useSupporter } from '../../context/SupporterContext';
 import { version as appVersion } from '../../../package.json';
@@ -175,8 +176,80 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   const {
     store, folders, activeFolderId, setActiveFolderId, isSyncing, isConnected,
     handleLogout, handleSyncFolders, handleCreateFolder, handleFolderDelete,
-    handleFolderRename, handleFolderToggleVisibility, handleExportFolderInvite
+    handleFolderRename, handleFolderToggleVisibility, handleExportFolderInvite,
+    accountId,
   } = useTelegramConnection(logoutHandler);
+
+  /** Active forum topic folder, if any: the file list is the container scoped to this topic. */
+  const [activeTopic, setActiveTopic] = useState<ActiveTopic | null>(null);
+  const {
+    container: topicContainer,
+    topicFolders,
+    ensureContainer: ensureTopicContainer,
+    createFolder: createTopicFolder,
+    renameFolder: renameTopicFolder,
+    deleteFolder: deleteTopicFolder,
+  } = useTopicFolders(accountId);
+  const effectiveTopicId = activeTopic?.topicId ?? null;
+
+  // A topic is only valid while its container is the active folder; any other navigation clears it.
+  useEffect(() => {
+    if (activeTopic && topicContainer && activeFolderId !== topicContainer.id) setActiveTopic(null);
+  }, [activeFolderId, activeTopic, topicContainer]);
+
+  const handleSelectTopic = useCallback((topic: ActiveTopic | null) => {
+    if (topic && topicContainer) setActiveFolderId(topicContainer.id);
+    setActiveTopic(topic);
+    setIsSidebarOpen(false);
+  }, [setActiveFolderId, topicContainer]);
+
+  const handleEnsureTopicContainer = useCallback(async () => {
+    try {
+      const container = await ensureTopicContainer();
+      setActiveFolderId(container.id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, [ensureTopicContainer, setActiveFolderId]);
+
+  const handleCreateTopicFolderPrompt = useCallback(async (parentPath: string) => {
+    const name = prompt(t('files.folder_name'));
+    if (!name || !name.trim()) return;
+    const path = parentPath ? `${parentPath}/${name.trim()}` : name.trim();
+    try {
+      await createTopicFolder(path);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, [createTopicFolder, t]);
+
+  const handleRenameTopicFolderPrompt = useCallback(async (folder: TopicFolder) => {
+    const name = prompt(t('files.folder_name'), folder.name);
+    if (!name || !name.trim() || name.trim() === folder.name) return;
+    try {
+      await renameTopicFolder(folder.path, name.trim());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, [renameTopicFolder, t]);
+
+  const handleDeleteTopicFolder = useCallback(async (folder: TopicFolder) => {
+    if (!await confirm({
+      title: folder.name,
+      message: t('cleanup.status.deleted'),
+      confirmText: t('common.delete'),
+      variant: 'danger',
+    })) return;
+    try {
+      await deleteTopicFolder(folder.path);
+      if (activeTopic && (activeTopic.path === folder.path || activeTopic.path.startsWith(`${folder.path}/`))) {
+        setActiveTopic(null);
+        setActiveFolderId(null);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, [activeTopic, confirm, deleteTopicFolder, setActiveFolderId, t]);
 
   const { data: androidTransferEnvironment } = useQuery({
     queryKey: ['android-transfer-environment'],
@@ -228,7 +301,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
     uploadQueue, setUploadQueue, handleManualUpload, clearFinished: clearUploads,
     cancelAll: cancelUploads, pauseAll: pauseUploads, resumeAll: resumeUploads,
     cancelItem: cancelUpload, retryItem: retryUpload,
-  } = useFileUpload(activeFolderId, store, transferAllowed, transferWaitingReason);
+  } = useFileUpload(activeFolderId, store, transferAllowed, transferWaitingReason, accountId ?? undefined, activeTopic ? { ...activeTopic, containerId: topicContainer?.id ?? null } : null);
   const {
     downloadQueue, queueDownload, queueBulkDownload, clearFinished: clearDownloads,
     cancelAll: cancelDownloads, pauseAll: pauseDownloads, resumeAll: resumeDownloads,
@@ -508,10 +581,13 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
 
   // Real files loader
   const { data: allFiles = [], isLoading } = useQuery({
-    queryKey: ['files', activeFolderId],
+    queryKey: ['files', activeFolderId, effectiveTopicId],
     queryFn: async () => {
+      // A lazy topic with no Telegram topic yet has no messages; never fall
+      // through to a whole-container listing.
+      if (activeTopic && activeTopic.topicId === null) return [];
       let accumulatedFiles: any[] = [];
-      queryClient.setQueryData(['files', activeFolderId], []);
+      queryClient.setQueryData(['files', activeFolderId, effectiveTopicId], []);
 
       const unlisten = await listen<any>('folder-load-chunk', (event) => {
         const payload = event.payload;
@@ -522,12 +598,12 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
             type: f.icon_type || (f.name.endsWith('/') ? 'folder' : 'file')
           }));
           accumulatedFiles = [...accumulatedFiles, ...newChunk];
-          queryClient.setQueryData(['files', activeFolderId], accumulatedFiles);
+          queryClient.setQueryData(['files', activeFolderId, effectiveTopicId], accumulatedFiles);
         }
       });
 
       try {
-        await invoke('cmd_get_files', { folderId: activeFolderId });
+        await invoke('cmd_get_files', { folderId: activeFolderId, topicId: effectiveTopicId });
         return accumulatedFiles;
       } finally {
         unlisten();
@@ -706,6 +782,12 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   }, [handleDeleteOp]);
 
   const handlePreview = useCallback((file: TelegramFile) => {
+    // Split files are download-only: their bytes live in several Telegram
+    // documents, so no player or preview can stream them.
+    if (file.is_split) {
+      queueDownload(file.id, file.name, activeFolderId, file.size);
+      return;
+    }
     if (isMediaFile(file.name, file.mime_type)) {
       setPlayingFile(file);
     } else if (isPdfFile(file.name)) {
@@ -715,7 +797,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
     } else {
       toast.info(`Preview not supported for ${file.name}`);
     }
-  }, []);
+  }, [queueDownload, activeFolderId]);
 
   const handleKeepOffline = useCallback(async (file: TelegramFile) => {
     const toastId = toast.loading(`Saving ${file.name} for offline use…`);
@@ -1580,6 +1662,82 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
                 <MoreVertical className="w-3.5 h-3.5" />
               </button>
             </div>
+            );
+          })}
+
+          {/* Forum-container topic folders: one private supergroup, nested tree. */}
+          <div className="my-2 h-px bg-telegram-border/30" />
+          <div className="flex items-center justify-between px-3.5 pb-1 pt-1">
+            <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-telegram-subtext">
+              <MessagesSquare className="h-3.5 w-3.5" />
+              {t('common.folders')}
+            </span>
+            {topicContainer && (
+              <button
+                onClick={() => void handleCreateTopicFolderPrompt('')}
+                className="p-1.5 rounded-lg text-telegram-subtext hover:bg-telegram-hover/40 hover:text-telegram-text"
+                title={t('common.create_folder')}
+                aria-label={t('common.create_folder')}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {!topicContainer ? (
+            <button
+              onClick={() => void handleEnsureTopicContainer()}
+              className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-telegram-subtext border border-dashed border-telegram-border/60 hover:text-telegram-text"
+            >
+              <Plus className="h-4 w-4" />
+              {t('common.create_group')}
+            </button>
+          ) : topicFolders.length === 0 ? (
+            <p className="px-3.5 py-1 text-xs text-telegram-subtext">{t('operations.folder_empty')}</p>
+          ) : topicFolders.map(folder => {
+            const depth = folder.path.split('/').length - 1;
+            const isActive = activeTopic?.path === folder.path;
+            return (
+              <div key={folder.path} className="flex items-center gap-1">
+                <button
+                  onClick={() => handleSelectTopic({ path: folder.path, topicId: folder.topic_id })}
+                  title={folder.path}
+                  className={`flex-1 text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${isActive
+                    ? 'bg-telegram-primary/15 text-telegram-primary border border-telegram-primary/15'
+                    : 'text-telegram-subtext hover:bg-telegram-hover/40 hover:text-telegram-text border border-transparent'
+                    }`}
+                  style={{ paddingLeft: 14 + depth * 14 }}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Hash className="h-3.5 w-3.5 flex-shrink-0" />
+                    <span className="truncate">{folder.name}</span>
+                    {folder.missing && <span className="text-amber-400 flex-shrink-0">!</span>}
+                  </span>
+                </button>
+                <button
+                  onClick={() => void handleCreateTopicFolderPrompt(folder.path)}
+                  className="flex-shrink-0 p-2 rounded-xl hover:bg-telegram-hover/40 text-telegram-subtext/60 hover:text-telegram-subtext"
+                  title={t('common.create_folder')}
+                  aria-label={t('common.create_folder')}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => void handleRenameTopicFolderPrompt(folder)}
+                  className="flex-shrink-0 p-2 rounded-xl hover:bg-telegram-hover/40 text-telegram-subtext/60 hover:text-telegram-subtext"
+                  title={t('files.rename')}
+                  aria-label={t('files.rename')}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => void handleDeleteTopicFolder(folder)}
+                  className="flex-shrink-0 p-2 rounded-xl hover:bg-telegram-hover/40 text-red-400/70 hover:text-red-400"
+                  title={t('common.delete')}
+                  aria-label={t('common.delete')}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             );
           })}
         </nav>

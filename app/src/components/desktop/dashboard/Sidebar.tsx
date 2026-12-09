@@ -4,7 +4,7 @@ import { HardDrive, Folder, Plus, RefreshCw, LogOut, ChevronLeft, ChevronRight, 
 import { useTranslation } from 'react-i18next';
 import { SidebarItem } from './SidebarItem';
 import { BandwidthWidget } from './BandwidthWidget';
-import { TelegramFolder, BandwidthStats, FolderGroup, type SmartView } from '../../../types';
+import { TelegramFolder, BandwidthStats, FolderGroup, TopicFolder, ActiveTopic, type SmartView } from '../../../types';
 import { useSettings } from '../../../context/SettingsContext';
 import {
     SortableContext,
@@ -18,6 +18,9 @@ import { CreateFolderDialog } from './CreateFolderDialog';
 import { SyncStatusBadge } from '../sync/SyncStatusBadge';
 
 const ExistingChannelHelp = lazy(() => import('./ExistingChannelHelp'));
+// The Topics section loads as its own chunk so the desktop route stays
+// under its bundle budget; it sits below the folder list.
+const TopicsSidebarSection = lazy(() => import('./TopicsSidebarSection'));
 
 const PRESET_COLORS = [
     '#3B82F6', // Blue
@@ -118,12 +121,23 @@ interface SidebarProps {
     createFolderRequest?: number;
     activeSmartView?: SmartView | null;
     onSmartViewChange?: (view: SmartView | null) => void;
+    /** Forum-container topic folders (one private supergroup, nested tree). Omitted until wired. */
+    topicFolders?: TopicFolder[];
+    topicContainer?: TelegramFolder | null;
+    activeTopic?: ActiveTopic | null;
+    onSelectTopic?: (topic: ActiveTopic | null) => void;
+    onEnsureTopicContainer?: () => Promise<void>;
+    onCreateTopicFolder?: (path: string) => Promise<void>;
+    onRenameTopicFolder?: (path: string, newName: string) => Promise<void>;
+    /** Caller confirms first: deleting a topic folder destroys every message in it. */
+    onDeleteTopicFolder?: (path: string, name: string) => void;
 }
 
 export function Sidebar({
     folders, groups = [], activeFolderId, setActiveFolderId, onDelete, onRename, onToggleVisibility, onExportInvite, onCreate,
     isSyncing, isConnected, onSync, onLogout, bandwidth,
-    onAssignFolderToGroup, onCreateGroup, onUpdateGroup, onDeleteGroup, createFolderRequest = 0, activeSmartView = null, onSmartViewChange
+    onAssignFolderToGroup, onCreateGroup, onUpdateGroup, onDeleteGroup, createFolderRequest = 0, activeSmartView = null, onSmartViewChange,
+    topicFolders, topicContainer = null, activeTopic = null, onSelectTopic, onEnsureTopicContainer, onCreateTopicFolder, onRenameTopicFolder, onDeleteTopicFolder,
 }: SidebarProps) {
     const [showNewFolderInput, setShowNewFolderInput] = useState(false);
     const { t } = useTranslation();
@@ -404,6 +418,22 @@ export function Sidebar({
                             />
                         ))}
                     </SortableContext>
+
+                    {/* Forum-container topic folders: one private supergroup, nested tree. */}
+                    {!settings.sidebarCollapsed && onSelectTopic && (
+                        <Suspense fallback={<div className="min-h-11" aria-hidden="true" />}>
+                            <TopicsSidebarSection
+                                topicFolders={topicFolders}
+                                topicContainer={topicContainer}
+                                activeTopic={activeTopic}
+                                onSelectTopic={onSelectTopic}
+                                onEnsureTopicContainer={onEnsureTopicContainer}
+                                onCreateTopicFolder={onCreateTopicFolder}
+                                onRenameTopicFolder={onRenameTopicFolder}
+                                onDeleteTopicFolder={onDeleteTopicFolder}
+                            />
+                        </Suspense>
+                    )}
                 </nav>
             {/* Sticky Create Folder section — always visible above the footer */}
             {!settings.sidebarCollapsed && (

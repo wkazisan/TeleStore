@@ -91,6 +91,7 @@ pub(super) async fn publish(driver: &mut Driver, request: &Value) -> Result<Valu
             peer,
             document.into(),
             caption,
+            None,
             |rpc| async move {
                 let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
                     .await

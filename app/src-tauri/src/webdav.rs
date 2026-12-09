@@ -512,7 +512,7 @@ impl TelegramDavFs {
                 .await;
         }
         let client = self.client().await?;
-        let listing = crate::file_inventory::messages(&account, &self.state, folder_id)
+        let listing = crate::file_inventory::messages(&account, &self.state, folder_id, None)
             .await
             .map_err(inventory_error)?;
         let mut messages = listing.rows.iter();

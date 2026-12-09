@@ -758,6 +758,8 @@ fn fixture_asset(
             encryption_state: request["protection"].as_str().unwrap_or("plain").into(),
             is_favorite: false,
             is_pinned: false,
+            is_split: false,
+            part_count: None,
         },
     };
     let source = FileAssetSource {
@@ -905,6 +907,8 @@ impl crate::local_search::Source for InventorySearchSource {
                             encryption_state: "plain".into(),
                             is_favorite: overlay.favorite,
                             is_pinned: overlay.pinned,
+                            is_split: false,
+                            part_count: None,
                         },
                     });
                 }
@@ -1576,7 +1580,9 @@ impl Driver {
             | "read_envelope" => self.dispatch_crypto(request).await,
             "folder_create" | "folder_delete" | "folder_rename" | "folder_layout"
             | "folder_scan" | "group_create" | "folder_assign" | "folder_sign_out"
-            | "folder_rows" | "seed_folder_row" => self.dispatch_folders(request).await,
+            | "folder_rows" | "seed_folder_row" | "topics_index" => {
+                self.dispatch_folders(request).await
+            }
             "staging_root" | "log_start" | "log_emit" | "startup_failure_message" => {
                 self.dispatch_diagnostics(request).await
             }
@@ -1594,6 +1600,8 @@ impl Driver {
             | "upload_resumable"
             | "upload_session"
             | "upload_assemble"
+            | "split_plan"
+            | "split_reassemble"
             | "publish_download"
             | "save_transfer"
             | "transfers"
@@ -3366,6 +3374,8 @@ impl Driver {
                         encryption_state: request["protection"].as_str().unwrap_or("plain").into(),
                         is_favorite: false,
                         is_pinned: false,
+                        is_split: false,
+                        part_count: None,
                     },
                 };
                 let store = Store::open(&account.root, account.owner)?;
@@ -4724,6 +4734,129 @@ impl Driver {
                     .map(|done| json!(done)),
                 }
             }
+            "topics_index" => {
+                // Real `TopicsIndex` operations on a fixture `.td-topics.json`
+                // file: create/rename/delete/mark-missing/list, with the
+                // version bump `update_topics_index` performs on write and the
+                // same guards as the production functions (delete needs
+                // confirmation and refuses folders with subfolders; rename
+                // rejects missing nodes and invalid leaf names). The
+                // Telegram-backed read-before-write + retry and the
+                // `editForumTopic` / `deleteTopicHistory` calls are NOT
+                // exercised here — there is no live Telegram.
+                let index_file = child(&self.root, text(&request, "index")?)?;
+                let mut index = if index_file.exists() {
+                    let bytes = tokio::fs::read(&index_file).await.map_err(error)?;
+                    crate::forum_topics::TopicsIndex::from_json_bytes(&bytes)?
+                } else {
+                    crate::forum_topics::TopicsIndex::new()
+                };
+                let operation = text(&request, "operation")?;
+                let mut changed = false;
+                let result = match operation {
+                    "create" => {
+                        let id = index.ensure_path(text(&request, "path")?)?;
+                        changed = true;
+                        json!({"id": id})
+                    }
+                    "rename" => {
+                        let path = text(&request, "path")?;
+                        let new_name = text(&request, "newName")?.trim().to_string();
+                        if new_name.is_empty() || new_name.contains(['/', '\\', '\0']) {
+                            return Err("The new folder name is not a valid leaf name".into());
+                        }
+                        let node = index
+                            .find_by_path(path)
+                            .ok_or_else(|| {
+                                format!("The folder '{path}' does not exist in the topics index")
+                            })?
+                            .clone();
+                        if node.missing {
+                            return Err(format!(
+                                "[TOPIC_MISSING] The topic for '{path}' was deleted in Telegram"
+                            ));
+                        }
+                        let leaf_id = node.id.clone();
+                        let leaf = index
+                            .nodes
+                            .iter_mut()
+                            .find(|node| node.id == leaf_id)
+                            .ok_or("Topics index lost the folder just found")?;
+                        leaf.name = new_name;
+                        changed = true;
+                        json!({"id": leaf_id})
+                    }
+                    "delete" => {
+                        if !request["confirmed"].as_bool().unwrap_or(false) {
+                            return Err("[TOPIC_DELETE_NEEDS_CONFIRM] Deleting a topic folder destroys every message in the topic. Confirm explicitly to proceed.".into());
+                        }
+                        let path = text(&request, "path")?;
+                        let node = index
+                            .find_by_path(path)
+                            .ok_or_else(|| {
+                                format!("The folder '{path}' does not exist in the topics index")
+                            })?
+                            .clone();
+                        if index
+                            .nodes
+                            .iter()
+                            .any(|other| other.parent_id.as_deref() == Some(node.id.as_str()))
+                        {
+                            return Err(format!(
+                                "The folder '{path}' still has subfolders; delete them first"
+                            ));
+                        }
+                        let node_id = node.id.clone();
+                        index.nodes.retain(|other| other.id != node_id);
+                        changed = true;
+                        json!({"removed": 1})
+                    }
+                    "mark_missing" => {
+                        let path = text(&request, "path")?;
+                        let node = index
+                            .find_by_path(path)
+                            .ok_or_else(|| {
+                                format!("The folder '{path}' does not exist in the topics index")
+                            })?
+                            .clone();
+                        let target = index
+                            .nodes
+                            .iter_mut()
+                            .find(|candidate| candidate.id == node.id)
+                            .ok_or("Topics index lost the folder just found")?;
+                        target.missing = true;
+                        changed = true;
+                        json!({"missing": true})
+                    }
+                    "list" => {
+                        let folders: Vec<_> = index
+                            .nodes
+                            .iter()
+                            .filter_map(|node| {
+                                index.node_path(&node.id).map(|path| {
+                                    json!({
+                                        "path": path,
+                                        "name": node.name,
+                                        "topicId": node.topic_id,
+                                        "missing": node.missing,
+                                    })
+                                })
+                            })
+                            .collect();
+                        json!({"version": index.version, "folders": folders})
+                    }
+                    _ => return Err("Unknown topics index operation".into()),
+                };
+                if changed {
+                    index.version = index.version.saturating_add(1);
+                    tokio::fs::write(&index_file, index.to_json_bytes()?)
+                        .await
+                        .map_err(error)?;
+                }
+                let mut reply = result;
+                reply["version"] = json!(index.version);
+                Ok(reply)
+            }
             "folder_layout" => {
                 // What the signed-in account sees: its own folders and groups.
                 let owner = crate::workspace::current_owner(&self.root).ok();
@@ -5407,6 +5540,142 @@ impl Driver {
                 let state = self.transfer_retry()?;
                 let job = state.jobs.get(id).ok_or("Transfer was not found")?;
                 Ok(json!({"job":job,"hasPromptToken":state.prompt_tokens.contains_key(id)}))
+            }
+            "split_plan" => {
+                // Real split planning: the env-small cap/part size, one
+                // streaming hash pass, and the TDSPLIT1 manifest the uploader
+                // would send last. Part *files* stand in for Telegram part
+                // messages; there is no live Telegram here.
+                let source = child(&self.root, text(&request, "file")?)?;
+                let name = text(&request, "name")?.to_string();
+                let mime = request["mime"]
+                    .as_str()
+                    .unwrap_or("application/octet-stream")
+                    .to_string();
+                let threshold = crate::split_manifest::split_threshold();
+                let part_size = crate::split_manifest::split_part_size();
+                let metadata = tokio::fs::metadata(&source).await.map_err(error)?;
+                let total = metadata.len();
+                if total <= threshold {
+                    return Err(format!(
+                        "Fixture file is {total} bytes; the split cap is {threshold}"
+                    ));
+                }
+                let src_mtime = metadata
+                    .modified()
+                    .map_err(error)?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(error)?
+                    .as_secs() as i64;
+                let source_path = source.clone();
+                let digests = tokio::task::spawn_blocking(move || {
+                    crate::split_manifest::hash_file_in_parts(&source_path, part_size, || false)
+                })
+                .await
+                .map_err(error)??;
+                let upload_id = uuid::Uuid::new_v4().to_string();
+                let count = crate::split_manifest::part_count(digests.total_size, part_size)?;
+                let bytes = tokio::fs::read(&source).await.map_err(error)?;
+                let mut parts = Vec::new();
+                for (i, digest) in digests.parts.iter().enumerate() {
+                    let start = i as usize * part_size as usize;
+                    let end = start + digest.size as usize;
+                    let part_name = crate::split_manifest::part_document_name(&upload_id, i as u32);
+                    tokio::fs::write(child(&self.root, &part_name)?, &bytes[start..end])
+                        .await
+                        .map_err(error)?;
+                    parts.push(crate::split_manifest::SplitPart {
+                        i: i as u32,
+                        // Stand-in message ids; the manifest only needs them positive.
+                        msg: 1000 + i as i32,
+                        size: digest.size,
+                        sha256: digest.sha256.clone(),
+                    });
+                }
+                let manifest = crate::split_manifest::SplitManifest {
+                    format: crate::split_manifest::SPLIT_FORMAT.to_string(),
+                    v: crate::split_manifest::SPLIT_VERSION,
+                    min_reader: crate::split_manifest::SPLIT_MIN_READER,
+                    upload_id: upload_id.clone(),
+                    name: name.clone(),
+                    mime,
+                    total_size: digests.total_size,
+                    part_size,
+                    sha256: digests.sha256.clone(),
+                    src_mtime,
+                    enc: "none".to_string(),
+                    parts: parts.clone(),
+                };
+                let manifest_name = crate::split_manifest::manifest_document_name(&name);
+                tokio::fs::write(
+                    child(&self.root, &manifest_name)?,
+                    manifest.to_json_bytes()?,
+                )
+                .await
+                .map_err(error)?;
+                Ok(json!({
+                    "uploadId": upload_id,
+                    "name": name,
+                    "totalSize": digests.total_size,
+                    "partSize": part_size,
+                    "partCount": count,
+                    "sha256": digests.sha256,
+                    "manifest": manifest_name,
+                    "parts": parts.iter().map(|part| json!({
+                        "i": part.i,
+                        "msg": part.msg,
+                        "size": part.size,
+                        "sha256": part.sha256,
+                        "document": crate::split_manifest::part_document_name(&upload_id, part.i),
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            "split_reassemble" => {
+                // Real split download verification without Telegram: parse and
+                // validate the manifest, verify every part's size and SHA-256,
+                // reassemble, then verify the whole-file SHA-256 before the
+                // atomic publish — the same checks `download_split` performs
+                // after fetching parts from Telegram.
+                let manifest_path = child(&self.root, text(&request, "manifest")?)?;
+                let destination = child(&self.root, text(&request, "destination")?)?;
+                let manifest_bytes = tokio::fs::read(&manifest_path).await.map_err(error)?;
+                let manifest =
+                    crate::split_manifest::SplitManifest::from_json_bytes(&manifest_bytes)?;
+                let mut assembled = Vec::with_capacity(manifest.total_size as usize);
+                for part in &manifest.parts {
+                    let part_name =
+                        crate::split_manifest::part_document_name(&manifest.upload_id, part.i);
+                    let bytes = tokio::fs::read(child(&self.root, &part_name)?)
+                        .await
+                        .map_err(error)?;
+                    if bytes.len() as u64 != part.size {
+                        return Err(format!(
+                            "Split part {} is {} bytes; the manifest says {}",
+                            part.i,
+                            bytes.len(),
+                            part.size
+                        ));
+                    }
+                    let digest = {
+                        use sha2::Digest;
+                        format!("{:x}", sha2::Sha256::digest(&bytes))
+                    };
+                    if digest != part.sha256 {
+                        return Err(format!("Split part {} failed its SHA-256 check", part.i));
+                    }
+                    assembled.extend_from_slice(&bytes);
+                }
+                let whole = {
+                    use sha2::Digest;
+                    format!("{:x}", sha2::Sha256::digest(&assembled))
+                };
+                if whole != manifest.sha256 {
+                    return Err("Reassembled split file failed its whole-file SHA-256 check".into());
+                }
+                let tmp = child(&self.root, "split-reassemble.tmp")?;
+                tokio::fs::write(&tmp, &assembled).await.map_err(error)?;
+                tokio::fs::rename(&tmp, &destination).await.map_err(error)?;
+                Ok(json!({"bytes": assembled.len(), "sha256": whole}))
             }
             "fixture_publish_upload" => Box::pin(upload_order::publish(self, &request)).await,
             "fixture_recover_scheduled" => upload_order::recover(self, &request).await,

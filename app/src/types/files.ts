@@ -14,6 +14,10 @@ export interface TelegramFile {
   file_ext?: string;
   is_favorite?: boolean;
   is_pinned?: boolean;
+  /** A split file: one logical file stored as several Telegram documents. */
+  is_split?: boolean;
+  /** Number of parts, when `is_split` is true. */
+  part_count?: number;
   last_opened_at?: number;
   offline_available?: boolean;
 }
@@ -43,6 +47,22 @@ export interface TelegramFolder {
   is_public?: boolean;
   group_id?: number | null;
   display_order?: number;
+}
+
+/** One folder in the forum container's virtual tree (see `forum_topics.rs`). */
+export interface TopicFolder {
+  path: string;
+  name: string;
+  topic_id: number | null;
+  missing: boolean;
+}
+
+/** The topic folder the file list and uploads are currently scoped to. */
+export interface ActiveTopic {
+  /** Full virtual path, e.g. `Photos/2024`. */
+  path: string;
+  /** Telegram topic id; null until the folder's first file arrives (lazy). */
+  topicId: number | null;
 }
 
 export interface FolderGroup {

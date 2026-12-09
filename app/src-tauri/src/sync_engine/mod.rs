@@ -22,7 +22,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlite::State;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -945,6 +945,14 @@ pub(crate) struct RemoteFile {
     /// A protected file's real size. Telegram reports the envelope's size.
     #[serde(default)]
     pub plaintext_size: Option<u64>,
+    /// A split manifest's parsed content. The live scan reads it from
+    /// Telegram; the native E2E driver supplies it with the fixture
+    /// message. `None` for plain files and for parts. Read only by
+    /// `build_remote_tree`, which is `native-e2e`-gated, so a default
+    /// Clippy run sees no reads.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub split_manifest: Option<crate::split_manifest::SplitManifest>,
 }
 
 pub(crate) const MAX_REMOTE_FILES: usize = 50_000;
@@ -953,6 +961,48 @@ pub(crate) const MAX_REMOTE_FILES: usize = 50_000;
 /// several photos in one folder from all claiming the same sync path.
 fn photo_file_name(message_id: i32) -> String {
     format!("Photo-{message_id}.jpg")
+}
+
+/// What one scanned message is for sync: a plain file, a split manifest
+/// (one logical file), or a split part (no entry of its own).
+enum ScannedRemote {
+    File(RemoteFile),
+    SplitManifest {
+        file: RemoteFile,
+        manifest: crate::split_manifest::SplitManifest,
+    },
+    SplitPart {
+        upload_id: String,
+        index: u32,
+    },
+}
+
+/// Resolve a scanned message's split role. A manifest becomes ONE logical
+/// file (logical size, manifest name, logical fingerprint inputs); a part
+/// is skipped from the tree — its bytes belong to the manifest's file.
+async fn resolve_split_remote(
+    client: &grammers_client::Client,
+    message: &grammers_client::types::Message,
+    mut file: RemoteFile,
+) -> Result<ScannedRemote, String> {
+    if let Some(document_name) = file.document_name.as_deref() {
+        if crate::split_manifest::is_split_part_name(document_name) {
+            // The part's caption names its upload and index; without a
+            // readable caption it is still a part and still skipped.
+            let (upload_id, index) = crate::split_manifest::parse_part_caption(&file.caption)
+                .map(|(upload_id, index, _)| (upload_id, index))
+                .unwrap_or_default();
+            return Ok(ScannedRemote::SplitPart { upload_id, index });
+        }
+    }
+    if let Some(manifest) = crate::commands::fs::split::manifest_of_message(client, message).await?
+    {
+        file.file_size = manifest.total_size;
+        file.plaintext_size = Some(manifest.total_size);
+        file.document_name = Some(manifest.name.clone());
+        return Ok(ScannedRemote::SplitManifest { file, manifest });
+    }
+    Ok(ScannedRemote::File(file))
 }
 
 fn remote_file_from_message(message: &grammers_client::types::Message) -> Option<RemoteFile> {
@@ -974,6 +1024,7 @@ fn remote_file_from_message(message: &grammers_client::types::Message) -> Option
         edited_at: message.edit_date().map(|date| date.timestamp()),
         sync_path: None,
         plaintext_size: None,
+        split_manifest: None,
     })
 }
 
@@ -1070,8 +1121,55 @@ pub(crate) fn build_remote_tree(
     }
     let known_paths = known_message_paths(synced);
     let mut tree = FileTree::new();
+    // Split manifests seen in this fixture, and the part messages seen for
+    // them — the same completeness rule as the live scan: a manifest whose
+    // parts are missing is an error, never a planned download. A manifest
+    // is classified from its fixture-supplied content (the live scan reads
+    // it from Telegram instead); a part carries no entry of its own.
+    let mut split_manifests: Vec<crate::split_manifest::SplitManifest> = Vec::new();
+    let mut split_parts: HashSet<(String, u32)> = HashSet::new();
     for file in files {
+        if let Some(manifest) = &file.split_manifest {
+            manifest.validate()?;
+            let mut logical = file.clone();
+            logical.file_size = manifest.total_size;
+            logical.plaintext_size = Some(manifest.total_size);
+            logical.document_name = Some(manifest.name.clone());
+            split_manifests.push(manifest.clone());
+            insert_remote_file(&mut tree, &logical, &known_paths, preferences)?;
+            continue;
+        }
+        if let Some((upload_id, index)) = crate::split_manifest::parse_part_identity(
+            file.document_name.as_deref().unwrap_or_default(),
+            &file.caption,
+        ) {
+            split_parts.insert((upload_id, index));
+            continue;
+        }
+        if let Some(name) = file.document_name.as_deref() {
+            if crate::split_manifest::is_split_manifest_name(name) {
+                return Err(format!(
+                    "Split manifest '{name}' was supplied without its manifest content; sync paused rather than guessing its logical file"
+                ));
+            }
+        }
         insert_remote_file(&mut tree, file, &known_paths, preferences)?;
+    }
+    for manifest in &split_manifests {
+        let missing: Vec<u32> = (0..manifest.parts.len() as u32)
+            .filter(|index| !split_parts.contains(&(manifest.upload_id.clone(), *index)))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "Split file '{}' is incomplete on Telegram: part(s) {} are missing; sync paused rather than planning a download from it",
+                manifest.name,
+                missing
+                    .iter()
+                    .map(|index| index.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
     Ok(tree)
 }
@@ -1265,6 +1363,11 @@ async fn scan_remote_once(
     let mut messages = client.iter_messages(&peer);
     let mut tree = FileTree::new();
     let mut scanned_files = 0usize;
+    // Split manifests seen in this scan, and the part messages seen for
+    // them — a manifest whose parts are missing is incomplete and must
+    // never be planned for download (checked after the loop).
+    let mut split_manifests: Vec<crate::split_manifest::SplitManifest> = Vec::new();
+    let mut split_parts: HashSet<(String, u32)> = HashSet::new();
     while let Some(message) = messages.next().await.map_err(|error| error.to_string())? {
         account.validate()?;
         // A long history must not hold up quitting or reconfiguring a mapping.
@@ -1272,7 +1375,7 @@ async fn scan_remote_once(
         if *shutdown.borrow() {
             return Err("Folder sync shutdown requested".to_string());
         }
-        let Some(mut file) = remote_file_from_message(&message) else {
+        let Some(file) = remote_file_from_message(&message) else {
             continue;
         };
         scanned_files += 1;
@@ -1281,6 +1384,24 @@ async fn scan_remote_once(
                 "Telegram channel contains more than {MAX_REMOTE_FILES} file messages; sync paused rather than building an unsafe remote tree"
             ));
         }
+        // A topic mapping only syncs its own topic. The ceiling above stays
+        // per-container: every file message in the container counts.
+        if let Some(topic) = pair.topic_id {
+            if !crate::forum_topics::message_matches_topic(&message, topic) {
+                continue;
+            }
+        }
+        let mut file = match resolve_split_remote(&client, &message, file).await? {
+            ScannedRemote::SplitPart { upload_id, index } => {
+                split_parts.insert((upload_id, index));
+                continue;
+            }
+            ScannedRemote::SplitManifest { file, manifest } => {
+                split_manifests.push(manifest);
+                file
+            }
+            ScannedRemote::File(file) => file,
+        };
         if is_protected(&file) && !known_paths.contains_key(&file.message_id) {
             match protected.place(&message, &file).await? {
                 ProtectedPlacement::Known(metadata) => {
@@ -1295,6 +1416,25 @@ async fn scan_remote_once(
             }
         }
         insert_remote_file(&mut tree, &file, &known_paths, &pair.preferences)?;
+    }
+    // A manifest whose parts are missing or incomplete is an error, never
+    // a planned download: the local copy must not be replaced by a file
+    // that cannot be reassembled.
+    for manifest in &split_manifests {
+        let missing: Vec<u32> = (0..manifest.parts.len() as u32)
+            .filter(|index| !split_parts.contains(&(manifest.upload_id.clone(), *index)))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "Split file '{}' is incomplete on Telegram: part(s) {} are missing; sync paused rather than planning a download from it",
+                manifest.name,
+                missing
+                    .iter()
+                    .map(|index| index.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
     account.validate()?;
     // Planning without these files could upload a second copy of each. The
@@ -1334,11 +1474,21 @@ async fn fetch_uploaded_entries(
             .get_messages_by_id(&peer, &ids)
             .await
             .map_err(|error| error.to_string())?;
-        let files: Vec<RemoteFile> = messages
-            .iter()
-            .flatten()
-            .filter_map(remote_file_from_message)
-            .collect();
+        let mut files: Vec<RemoteFile> = Vec::new();
+        for message in messages.iter().flatten() {
+            let Some(file) = remote_file_from_message(message) else {
+                continue;
+            };
+            // An upload returns the manifest id for a split file: the tree
+            // entry must carry the logical size and name, not the manifest
+            // document's own small size.
+            match resolve_split_remote(&client, message, file).await? {
+                ScannedRemote::File(file) | ScannedRemote::SplitManifest { file, .. } => {
+                    files.push(file)
+                }
+                ScannedRemote::SplitPart { .. } => {}
+            }
+        }
         tree.extend(uploaded_tree(chunk, &files));
         account.validate()?;
     }

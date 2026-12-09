@@ -25,6 +25,9 @@ pub struct SyncPreviewRequest {
     pub pair_id: Option<i64>,
     pub local_path: String,
     pub channel_id: i64,
+    /// Forum-topic target inside the container channel (`None` = plain channel).
+    #[serde(default)]
+    pub topic_id: Option<i32>,
     #[serde(default = "backup_direction")]
     pub sync_direction: String,
     #[serde(default)]
@@ -41,6 +44,11 @@ impl SyncPreviewRequest {
         }
         if self.channel_id <= 0 {
             return Err("Choose a Telegram folder".into());
+        }
+        if let Some(topic_id) = self.topic_id {
+            if topic_id <= 0 {
+                return Err("Choose a valid forum topic".into());
+            }
         }
         let canonical = Path::new(&self.local_path)
             .canonicalize()
@@ -176,7 +184,10 @@ pub async fn preview_pair(
         None
     };
     if let Some(pair) = &existing {
-        if pair.local_path != request.local_path || pair.channel_id != request.channel_id {
+        if pair.local_path != request.local_path
+            || pair.channel_id != request.channel_id
+            || pair.topic_id != request.topic_id
+        {
             return Err("A mapping's source and destination cannot be changed; create a new mapping instead".into());
         }
         if pair
@@ -197,7 +208,8 @@ pub async fn preview_pair(
         id: request.pair_id.unwrap_or(0),
         local_path: request.local_path.clone(),
         channel_id: request.channel_id,
-        folder_key: request.channel_id.to_string(),
+        topic_id: request.topic_id,
+        folder_key: config::folder_key_for(request.channel_id, request.topic_id),
         label: existing.as_ref().and_then(|pair| pair.label.clone()),
         sync_direction: request.sync_direction.clone(),
         is_active: false,
@@ -268,8 +280,16 @@ pub async fn preview_pair(
     }) {
         warnings.push("Older comparison data needs a one-time reconciliation. The plan includes those changes; simultaneous local changes remain conflicts".into());
     }
-    if operations.iter().any(|operation| matches!(operation, SyncOperation::Upload { local, .. } if local.file_size > super::executor::TELEGRAM_MAX_FILE_BYTES)) {
-        warnings.push("Files over the 2 GB sync upload limit will be skipped and reported in the mapping status".into());
+    // Plain files over the cap are split on desktop, so only encrypted
+    // uploads are still skipped — encrypted files stay capped by design.
+    let protected_uploads = super::executor::upload_protection_mode(app, &settings)
+        .ok()
+        .flatten()
+        .is_some();
+    if protected_uploads
+        && operations.iter().any(|operation| matches!(operation, SyncOperation::Upload { local, .. } if local.file_size > super::executor::TELEGRAM_MAX_FILE_BYTES))
+    {
+        warnings.push("Encrypted files over the 2 GB sync upload limit will be skipped and reported in the mapping status".into());
     }
     let review_token = uuid::Uuid::new_v4().to_string();
     let now = Instant::now();

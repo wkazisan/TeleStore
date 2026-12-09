@@ -84,7 +84,7 @@ export function ContextMenu({ x, y, file, onClose, onDownload, onDelete, onPrevi
                 {file.name}
             </div>
 
-            {!actions.isFolder && (
+            {!actions.isFolder && actions.canPreview && (
                 <button onClick={onPreview} className="flex items-center gap-2 px-2 py-1.5 text-sm text-telegram-text hover:bg-telegram-hover rounded transition-colors text-left w-full">
                     {actions.previewAction === 'play' ? (
                         <>

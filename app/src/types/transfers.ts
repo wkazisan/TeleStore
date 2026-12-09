@@ -13,6 +13,8 @@ export interface QueueItem {
   path: string;
   url?: string;
   folderId: number | null;
+  /** Forum topic the file uploads into; null for channel folders / Saved Messages. */
+  topicId?: number | null;
   status: 'pending' | 'paused' | 'waiting_for_network' | 'downloading' | 'uploading' | 'success' | 'error' | 'cancelled' | 'waiting_for_unlock' | 'encrypting' | 'decrypting' | 'verifying';
   error?: string;
   errorCategory?: import('../services/transferActivity').TransferErrorCategory | null;

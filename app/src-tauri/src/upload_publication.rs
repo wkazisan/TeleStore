@@ -48,6 +48,16 @@ pub(crate) fn replaying() -> bool {
         .unwrap_or(false)
 }
 
+/// The queue token of the upload this task is running inside, if any:
+/// the stable random-id base and whether this is a replay of it. Desktop
+/// only: the queue itself is a desktop concept.
+#[cfg(desktop)]
+pub(crate) fn current_attempt() -> Option<(i64, bool)> {
+    ATTEMPT
+        .try_with(|attempt| (attempt.id.get(), attempt.reclaimed))
+        .ok()
+}
+
 pub(crate) fn queued() -> bool {
     ATTEMPT.try_with(|_| ()).is_ok()
 }
@@ -101,9 +111,45 @@ pub(crate) async fn send(
     media: tl::types::InputMediaUploadedDocument,
     caption: String,
 ) -> Result<i32, String> {
+    send_to(client, peer, media, caption, None).await
+}
+
+/// Like [`send`], but the message is posted into forum topic `topic` when
+/// given: the topic's top message is both the message replied to and the
+/// thread the reply belongs to. `None` posts to the chat itself.
+pub(crate) async fn send_to(
+    client: &Client,
+    peer: &Peer,
+    media: tl::types::InputMediaUploadedDocument,
+    caption: String,
+    topic: Option<i32>,
+) -> Result<i32, String> {
+    // InputReplyTo::Message is a tuple variant around the
+    // InputReplyToMessage struct (generated TL types).
+    let reply_to = topic.map(|topic_id| {
+        tl::enums::InputReplyTo::Message(tl::types::InputReplyToMessage {
+            reply_to_msg_id: topic_id,
+            top_msg_id: Some(topic_id),
+            reply_to_peer_id: None,
+            quote_text: None,
+            quote_entities: None,
+            quote_offset: None,
+            monoforum_peer_id: None,
+            todo_item_id: None,
+        })
+    });
     let Ok(id) = ATTEMPT.try_with(|attempt| attempt.id.get()) else {
+        // Outside the queue there is no stable random_id to reconcile, so the
+        // plain send path is used. Its reply can only name the topic's top
+        // message; the server places such a reply in that topic.
         return client
-            .send_message(peer, InputMessage::new().text(caption).media(media))
+            .send_message(
+                peer,
+                InputMessage::new()
+                    .text(caption)
+                    .media(media)
+                    .reply_to(topic),
+            )
             .await
             .map(|sent| sent.id())
             .map_err(crate::commands::utils::map_error);
@@ -118,6 +164,7 @@ pub(crate) async fn send(
         PeerRef::from(peer).into(),
         media.into(),
         caption,
+        reply_to,
         |request| async move {
             client
                 .invoke(&request)
@@ -133,6 +180,7 @@ pub(crate) async fn publish_with<F, Fut>(
     peer: tl::enums::InputPeer,
     media: tl::enums::InputMedia,
     caption: String,
+    reply_to: Option<tl::enums::InputReplyTo>,
     invoke: F,
 ) -> Result<i32, String>
 where
@@ -167,7 +215,7 @@ where
         invert_media: false,
         allow_paid_floodskip: false,
         peer,
-        reply_to: None,
+        reply_to,
         media,
         message: caption,
         random_id,

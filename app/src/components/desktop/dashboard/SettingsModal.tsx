@@ -1,7 +1,7 @@
 import i18n from '../../../i18n';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, RotateCcw, Download, Upload, Trash2, HardDrive, Globe, Key, Copy, Check, RefreshCw, Folder, FolderArchive, Shield, Zap, Activity, Gauge, Wifi, ChevronDown, Link, Sparkles, Info, Monitor, Loader2, Languages, Play, Palette, Tag, Search, Bug, Database, FolderSync } from 'lucide-react';
+import { X, RotateCcw, Download, Upload, Trash2, HardDrive, Globe, Key, Copy, Check, RefreshCw, Folder, FolderArchive, Shield, Zap, Activity, Gauge, Wifi, ChevronDown, Link, Info, Monitor, Loader2, Languages, Play, Palette, Tag, Search, Bug, Database, FolderSync } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { useSupporter } from '../../../context/SupporterContext';
@@ -23,7 +23,6 @@ import { SyncSettingsPanel } from '../sync/SyncSettingsPanel';
 import { DesktopBehaviorSettings } from './settings/DesktopBehaviorSettings';
 import { userFacingError } from '../../../services/userFacingError';
 import { useActionScope } from '../../../hooks/useActionScope';
-import { useUpdates } from '../../../context/UpdateContext';
 import { BandwidthSettings } from './settings/BandwidthSettings';
 import { applyProxySettings, applyVpnSettings, clearProxyPassword } from '../../../services/networkSettings';
 import { useMotionPolicy } from '../../../context/MotionContext';
@@ -133,16 +132,6 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
     const [proxyStatus, setProxyStatus] = useState<{ reachable: boolean; latency_ms: number } | null>(null);
     const [isTestingProxy, setIsTestingProxy] = useState(false);
 
-    const {
-        checking: updateChecking,
-        available: updateAvailable,
-        version: updateVersion,
-        downloading: updateDownloading,
-        progress: updateProgress,
-        managedByPackageManager,
-        checkForUpdates,
-        downloadAndInstall,
-    } = useUpdates();
     const [networkApplyFailed, setNetworkApplyFailed] = useState<{ proxy: 'apply' | 'legacy' | null; vpn: boolean }>({ proxy: null, vpn: false });
     const [clearingProxyPassword, setClearingProxyPassword] = useState(false);
     const [networkRetry, setNetworkRetry] = useState(0);
@@ -153,26 +142,6 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
 
     // Diagnostics state
     const [diagLoading, setDiagLoading] = useState(false);
-
-    const handleCheckForUpdates = useCallback(async () => {
-        const result = await checkForUpdates();
-        if (result.error) {
-            if (result.error.includes('dev') || result.error.includes('no current version')) {
-                toast.info(t('settings.update_prod_only_toast'));
-            } else {
-                toast.error(t('settings.update_check_failed_toast', { error: result.error }));
-            }
-        } else if (result.version) {
-            toast.success(t('settings.update_available_toast', { version: result.version }));
-        } else {
-            toast.success(t('settings.latest_version_toast'));
-        }
-    }, [checkForUpdates, t]);
-
-    const handleInstallUpdate = useCallback(async () => {
-        const result = await downloadAndInstall();
-        if (result.error) toast.error(t('settings.update_failed_toast', { error: result.error }));
-    }, [downloadAndInstall, t]);
 
     // Sharing settings state
     const [shares, setShares] = useState<ShareInfo[]>([]);
@@ -589,7 +558,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
         if (!webDavSettings.enabled && !settings.webdavPermissionExplained) {
             const understood = await confirm({
                 title: 'Before enabling WebDAV access',
-                message: 'WebDAV lets Finder and file managers browse your Telegram Drive through the complete token URL. The token is the credential: Guest or anonymous login has no access. Read-only mode is safest; enabling changes also permits uploads, moves, renames, and deletes.',
+                message: 'WebDAV lets Finder and file managers browse your TeleStore through the complete token URL. The token is the credential: Guest or anonymous login has no access. Read-only mode is safest; enabling changes also permits uploads, moves, renames, and deletes.',
                 confirmText: 'I understand — enable',
                 variant: 'info',
             });
@@ -1236,59 +1205,6 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
                                     ) : transcodeCache && transcodeCache.entries.length === 0 ? (
                                         <p className="text-[11px] text-telegram-subtext/50 text-center py-2">{t('settings.no_transcoded_cached')}</p>
                                     ) : null}
-                                </div>
-                            </section>
-
-                            {/* Updates Section */}
-                            <section className="space-y-3">
-                                <h3 className="text-xs font-semibold text-telegram-subtext uppercase tracking-wider flex items-center gap-2">
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    {t('settings.updates')}
-                                </h3>
-
-                                <div className="p-3 rounded-lg bg-telegram-hover/50 space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <Download className="w-4 h-4 text-telegram-subtext" />
-                                            <div>
-                                                <p className="text-sm text-telegram-text font-medium">{t('settings.check_for_updates')}</p>
-                                                <p className="text-xs text-telegram-subtext">
-                                                    {updateVersion ? t('settings.update_available', { version: updateVersion }) : t('settings.check_updates_desc')}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        {updateAvailable && !updateDownloading ? (
-                                            <button
-                                                onClick={handleInstallUpdate}
-                                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-app-accent text-app-accent-contrast hover:bg-app-accent-hover transition"
-                                            >
-                                                <Download className="w-3 h-3" />
-                                                {managedByPackageManager ? t('files.open') : t('settings.update_restart')}
-                                            </button>
-                                        ) : updateDownloading ? (
-                                            <div className="flex items-center gap-2">
-                                                <RefreshCw className="w-3.5 h-3.5 text-telegram-primary animate-spin" />
-                                                <span className="text-xs text-telegram-primary font-mono">{updateProgress}%</span>
-                                            </div>
-                                        ) : (
-                                            <button
-                                                onClick={handleCheckForUpdates}
-                                                disabled={updateChecking}
-                                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-telegram-primary/10 text-telegram-primary hover:bg-telegram-primary/20 transition disabled:opacity-50"
-                                            >
-                                                <RefreshCw className={`w-3 h-3 ${updateChecking ? 'animate-spin' : ''}`} />
-                                                {updateChecking ? t('settings.checking') : t('settings.check_now')}
-                                            </button>
-                                        )}
-                                    </div>
-                                    {updateDownloading && (
-                                        <div className="w-full h-1.5 bg-telegram-border rounded-full overflow-hidden">
-                                            <div
-                                                className="h-full bg-app-accent rounded-full"
-                                                style={{ width: `${updateProgress}%`, transition: reducedMotion ? 'none' : 'width 120ms linear' }}
-                                            />
-                                        </div>
-                                    )}
                                 </div>
                             </section>
 

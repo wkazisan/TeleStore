@@ -127,7 +127,7 @@ impl SplitManifest {
         }
         if self.min_reader > SPLIT_VERSION {
             return Err(format!(
-                "This split file needs a newer Telegram Drive (manifest requires reader {}, this build reads {})",
+                "This split file needs a newer TeleStore (manifest requires reader {}, this build reads {})",
                 self.min_reader, SPLIT_VERSION
             ));
         }

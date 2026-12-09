@@ -1,6 +1,6 @@
 # Android and Google TV sideload release runbook
 
-Telegram Drive is distributed as a signed sideloaded Android application, not through Google Play. The same universal APK supports Android phones, tablets, Android TV, and Google TV.
+TeleStore is distributed as a signed sideloaded Android application, not through Google Play. The same universal APK supports Android phones, tablets, Android TV, and Google TV.
 
 ## Fixed application identity
 
@@ -52,7 +52,7 @@ The updater metadata is derived from the exact universal APK, using `scripts/cre
 
 Free Android phone, tablet, Android TV, and Google TV users receive the app's remote-focusable sponsored placement. Its action uses the production Adsterra campaign URL defined in `src/services/sponsorLinks.ts`. Verified lifetime supporters remain ad-free. The placement is automatically suppressed during media playback, previews, dialogs, and active transfers so it does not cover controls or compete with streaming bandwidth.
 
-Do not add Google Mobile Ads or an AdMob application ID to the television package. Google Mobile Ads does not support Android TV; Telegram Drive's Android/TV advertising path is the in-app Adsterra placement.
+Do not add Google Mobile Ads or an AdMob application ID to the television package. Google Mobile Ads does not support Android TV; TeleStore's Android/TV advertising path is the in-app Adsterra placement.
 
 ## Phone, tablet, and television acceptance
 
@@ -62,7 +62,7 @@ Use at least one API 24–28 phone-class device, one API 35 phone/tablet, and on
 - D-pad focus, Select/Enter activation, Back navigation, Leanback launcher banner, and landscape layout on TV;
 - remote-friendly file browsing, settings, transfer controls, and in-app media playback;
 - the remote-focusable in-app sponsor placement for free users on TV, its supporter/ad-free suppression, and its automatic suppression during playback, previews, dialogs, and active transfers;
-- audio/video streaming without leaving Telegram Drive, system MediaSession controls, seek/resume, playback speed, subtitle/audio track selection, and Picture-in-Picture where supported;
+- audio/video streaming without leaving TeleStore, system MediaSession controls, seek/resume, playback speed, subtitle/audio track selection, and Picture-in-Picture where supported;
 - Wi-Fi/metered/roaming, low-battery, charging, Doze, process-death, reboot, and low-storage transfer behavior;
 - notification denial and recovery, app lock, screenshot/Recents protection, and private lock-screen media metadata;
 - install-over-existing upgrade without clearing app data.
@@ -90,7 +90,7 @@ On Android TV or Google TV, either transfer the APK with a trusted local file-tr
 adb install Telegram-Drive-vX.Y.Z-android-universal.apk
 ```
 
-For an upgrade, use `adb install -r ...` or the in-app updater. Never uninstall first unless intentionally deleting the device's local Telegram Drive data.
+For an upgrade, use `adb install -r ...` or the in-app updater. Never uninstall first unless intentionally deleting the device's local TeleStore data.
 
 ## Signing-key recovery
 

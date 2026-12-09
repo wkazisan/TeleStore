@@ -237,7 +237,7 @@ fn encrypt_settings(
 fn parse_envelope(message: &str) -> Result<EncryptedSettingsEnvelope, String> {
     let encoded = message
         .strip_prefix(MESSAGE_PREFIX)
-        .ok_or_else(|| "Not a Telegram Drive settings message".to_string())?;
+        .ok_or_else(|| "Not a TeleStore settings message".to_string())?;
     let bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| "Encrypted settings message is malformed".to_string())?;

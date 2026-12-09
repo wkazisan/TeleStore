@@ -1152,7 +1152,7 @@ pub async fn create_folder_inner(
             broadcast: true,
             megagroup: false,
             title: format!("{} [TD]", name),
-            about: "Telegram Drive Storage Folder\n[telegram-drive-folder]".to_string(),
+            about: "TeleStore Storage Folder\n[telegram-drive-folder]".to_string(),
             geo_point: None,
             address: None,
             for_import: false,

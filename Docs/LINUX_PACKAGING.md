@@ -1,12 +1,12 @@
 # Linux packaging and rendering compatibility
 
-Telegram Drive ships Linux release artifacts for different installation models. All of them use the same application identifier and data locations, and none of the packages should remove user configuration, cached metadata, Telegram sessions, or supporter activation during an install or upgrade.
+TeleStore ships Linux release artifacts for different installation models. All of them use the same application identifier and data locations, and none of the packages should remove user configuration, cached metadata, Telegram sessions, or supporter activation during an install or upgrade.
 
 ## Choose a package
 
 | Format | Best fit | Update ownership |
 | --- | --- | --- |
-| `.AppImage` | Portable use across distributions | Telegram Drive's signed desktop updater |
+| `.AppImage` | Portable use across distributions | TeleStore's signed desktop updater |
 | `.deb` | Debian, Ubuntu, and derivatives | The installed application/updater behavior provided by that release |
 | `.rpm` | RPM-based distributions | The installed application/updater behavior provided by that release |
 | `.pkg.tar.zst` | Arch Linux, EndeavourOS, and compatible systems | Pacman; the app may report an available version but opens the GitHub release instead of replacing pacman-owned files |
@@ -43,10 +43,10 @@ Do not add these variables globally to a shell profile unless testing shows they
 
 ## Report a Linux startup problem
 
-Copy Telegram Drive's diagnostics from Settings when possible. Also include:
+Copy TeleStore's diagnostics from Settings when possible. Also include:
 
 - distribution and version;
-- package format and Telegram Drive version;
+- package format and TeleStore version;
 - X11 or Wayland session;
 - desktop environment;
 - GPU model and driver;

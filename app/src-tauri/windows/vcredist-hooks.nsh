@@ -17,7 +17,7 @@
   ${EndIf}
 
   ${IfNot} ${FileExists} "$INSTDIR\resources\vc_redist.x64.exe"
-    MessageBox MB_ICONSTOP|MB_OK "Telegram Drive requires the Microsoft Visual C++ 2015-2022 Runtime, but the bundled installer is missing. Please reinstall Telegram Drive."
+    MessageBox MB_ICONSTOP|MB_OK "TeleStore requires the Microsoft Visual C++ 2015-2022 Runtime, but the bundled installer is missing. Please reinstall TeleStore."
     SetErrors
     SetErrorLevel 1
     Goto telegram_drive_vcredist_done
@@ -37,7 +37,7 @@
     SetRebootFlag true
     Delete "$INSTDIR\resources\vc_redist.x64.exe"
   ${Else}
-    MessageBox MB_ICONSTOP|MB_OK "Microsoft Visual C++ 2015-2022 Runtime could not be installed (error $0). Telegram Drive cannot start without it. The installer log is at $TEMP\telegram-drive-vc-redist.log."
+    MessageBox MB_ICONSTOP|MB_OK "Microsoft Visual C++ 2015-2022 Runtime could not be installed (error $0). TeleStore cannot start without it. The installer log is at $TEMP\telegram-drive-vc-redist.log."
     SetErrors
     SetErrorLevel $0
   ${EndIf}

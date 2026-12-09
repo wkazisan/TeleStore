@@ -47,7 +47,7 @@ test('startup stays still while saved preferences are loading and retains the or
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await desktopFixture(page, { holdSettings: true, holdSupporter: true, settings: { performanceMode: true } });
   await page.goto('/');
-  const logo = page.getByRole('img', { name: 'Telegram Drive', exact: true });
+  const logo = page.getByRole('img', { name: 'TeleStore', exact: true });
   await expect(logo).toBeVisible();
   await expect(logo).toHaveAttribute('src', '/logo.svg');
   await expect.poll(() => logo.evaluate(element => element.getAnimations().filter(animation => animation.playState === 'running').length)).toBe(0);

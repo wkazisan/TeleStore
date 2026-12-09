@@ -46,7 +46,7 @@ pub const FORUM_CONTAINER_ABOUT_MARKER: &str = "[telegram-drive-forum]";
 /// Title of the forum container. Deliberately no `[TD]`: the folder scan
 /// matches titles containing `[td]`, and the container must never be
 /// listed as a plain folder.
-pub const FORUM_CONTAINER_TITLE: &str = "Telegram Drive Forum";
+pub const FORUM_CONTAINER_TITLE: &str = "TeleStore Forum";
 /// The tree-manifest document name, stored in the General topic.
 pub const TOPICS_INDEX_DOCUMENT_NAME: &str = ".td-topics.json";
 /// The General topic always exists and always has id 1.
@@ -359,14 +359,14 @@ pub async fn create_forum_container(
     client: &Client,
     peer_cache: &Arc<RwLock<HashMap<i64, Peer>>>,
 ) -> Result<FolderMetadata, String> {
-    log::info!("Creating Telegram Drive forum container");
+    log::info!("Creating TeleStore forum container");
     let result = client
         .invoke(&tl::functions::channels::CreateChannel {
             broadcast: false,
             megagroup: true,
             forum: true,
             title: FORUM_CONTAINER_TITLE.to_string(),
-            about: "Telegram Drive forum container for nested folders.\n[telegram-drive-forum]"
+            about: "TeleStore forum container for nested folders.\n[telegram-drive-forum]"
                 .to_string(),
             geo_point: None,
             address: None,

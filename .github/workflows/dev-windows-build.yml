@@ -76,7 +76,7 @@ jobs:
 
             Dev build only: supporter license verification is not configured in this build, so the $5 license can't be activated or restored here. All features work without it.
 
-            Built from commit 705f1518.
+            Built from commit b9c32258.
           files: |
             app/src-tauri/target/release/bundle/nsis/*.exe
           fail_on_unmatched_files: true

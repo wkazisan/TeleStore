@@ -70,6 +70,7 @@ mod external_files;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod heic;
 mod legacy_external;
+pub mod private_chats;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod process_budget;
 pub mod process_util;
@@ -1003,6 +1004,14 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
 
+    // Start-with-Windows (login autostart). Desktop only; mobile builds
+    // have no login autostart and the plugin is not registered there.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        None,
+    ));
+
     let app = builder
         .setup(move |app| {
             startup_smoke::validate_profile(app.handle())?;
@@ -1025,6 +1034,26 @@ pub fn run() {
                         error
                     })?;
                 app.manage(preferences);
+                // Apply the persisted start-with-Windows preference (default
+                // on for this private build). A failure only logs; the app
+                // still starts and the Settings toggle can retry it.
+                {
+                    use tauri_plugin_autostart::ManagerExt;
+                    let start_with_windows = app
+                        .state::<desktop_preferences::DesktopPreferencesState>()
+                        .get()
+                        .start_with_windows;
+                    let result = if start_with_windows {
+                        app.handle().autolaunch().enable()
+                    } else {
+                        app.handle().autolaunch().disable()
+                    };
+                    if let Err(error) = result {
+                        log::warn!(
+                            "Could not apply the start-with-Windows preference: {error}"
+                        );
+                    }
+                }
                 let system_language = tauri_plugin_os::locale();
                 app.manage(native_localization::NativeLanguageState::load(&app.path().app_data_dir()?, system_language.as_deref()));
                 app.manage(desktop_lifecycle::DesktopLifecycleState::default());
@@ -1447,6 +1476,7 @@ pub fn run() {
             commands::cmd_ensure_forum_container,
             commands::cmd_list_topic_folders,
             commands::cmd_list_forum_topics,
+            commands::cmd_list_private_chats,
             commands::cmd_resolve_topic_for_path,
             commands::cmd_rename_topic_folder,
             commands::cmd_delete_topic_folder,

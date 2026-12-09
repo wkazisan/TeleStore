@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MAX_FILES: usize = 50_000;
+pub const MAX_FILES: usize = 1_000_000;
 pub const POLL_INTERVAL: Duration = Duration::from_secs(30);
 pub const AUDIT_INTERVAL: Duration = Duration::from_secs(240);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);

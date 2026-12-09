@@ -13,16 +13,17 @@ pub struct BandwidthStats {
     pub date: String,
     pub up_bytes: u64,
     pub down_bytes: u64,
-    #[serde(default = "weekly_limit_bytes")]
+    #[serde(default = "unlimited_limit_bytes")]
     pub limit_bytes: u64,
     #[serde(default = "weekly_period_name")]
     pub period: String,
 }
 
-const WEEKLY_LIMIT_BYTES: u64 = 250 * 1024 * 1024 * 1024;
-
-fn weekly_limit_bytes() -> u64 {
-    WEEKLY_LIMIT_BYTES
+/// 0 means unlimited: this fork no longer enforces a weekly transfer
+/// quota. The field is kept so existing `bandwidth.json` files still load;
+/// usage accounting (up/down bytes, weekly reset) is unchanged.
+fn unlimited_limit_bytes() -> u64 {
+    0
 }
 fn weekly_period_name() -> String {
     "weekly".to_string()
@@ -39,7 +40,7 @@ impl Default for BandwidthStats {
             date: week_start.to_string(),
             up_bytes: 0,
             down_bytes: 0,
-            limit_bytes: WEEKLY_LIMIT_BYTES,
+            limit_bytes: 0,
             period: weekly_period_name(),
         }
     }
@@ -157,8 +158,10 @@ impl BandwidthManager {
             .map_err(|error| format!("Invalid bandwidth accounting: {error}"))?;
         crate::app_time::parse_date(&stats.date)
             .map_err(|error| format!("Invalid bandwidth accounting date: {error}"))?;
-        if stats.limit_bytes == 0 || stats.up_bytes.checked_add(stats.down_bytes).is_none() {
-            return Err("Invalid bandwidth accounting quota or usage".into());
+        // A zero limit means unlimited and is valid now; only a usage
+        // overflow is invalid accounting.
+        if stats.up_bytes.checked_add(stats.down_bytes).is_none() {
+            return Err("Invalid bandwidth accounting usage".into());
         }
         Ok(stats)
     }
@@ -242,16 +245,11 @@ impl BandwidthManager {
             .lock()
             .map_err(|_| "Bandwidth accounting unavailable")?;
         self.prepare(&mut state)?;
-        let total = Self::used(&state)?
+        // No quota enforcement: the total is computed only to catch a u64
+        // overflow. A zero limit means unlimited.
+        let _total = Self::used(&state)?
             .checked_add(bytes)
             .ok_or("Bandwidth accounting overflowed")?;
-        if total > state.stats.limit_bytes {
-            return Err(format!(
-                "Weekly bandwidth limit ({}) exceeded! Used: {}",
-                Self::format_bytes(state.stats.limit_bytes),
-                Self::format_bytes(total)
-            ));
-        }
         if state.holds.len() >= 512 {
             return Err("Too many bandwidth reservations".into());
         }
@@ -282,13 +280,12 @@ impl BandwidthManager {
             .get(&id)
             .ok_or("Bandwidth reservation expired")?
             .bytes;
-        let total = Self::used(&state)?
+        // No quota enforcement: the total is computed only to catch a u64
+        // overflow. A zero limit means unlimited.
+        let _total = Self::used(&state)?
             .checked_sub(old)
             .and_then(|used| used.checked_add(bytes))
             .ok_or("Bandwidth accounting overflowed")?;
-        if bytes > old && total > state.stats.limit_bytes {
-            return Err("Weekly bandwidth limit exceeded".into());
-        }
         self.persist(&mut state)?;
         state
             .holds
@@ -297,10 +294,9 @@ impl BandwidthManager {
             .bytes = bytes;
         Ok(())
     }
+    /// Sets the stored limit for display/compatibility. Zero means
+    /// unlimited; the limit is no longer enforced, so any value is accepted.
     pub fn set_limit(&self, bytes: u64) -> Result<BandwidthStats, String> {
-        if bytes == 0 {
-            return Err("Weekly quota must be positive".into());
-        }
         let mut state = self
             .accounting
             .lock()
@@ -380,16 +376,6 @@ impl BandwidthManager {
             }
         }
         stats
-    }
-    fn format_bytes(bytes: u64) -> String {
-        const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-        let mut value = bytes as f64;
-        let mut index = 0;
-        while value >= 1024.0 && index < UNITS.len() - 1 {
-            value /= 1024.0;
-            index += 1;
-        }
-        format!("{:.2} {}", value, UNITS[index])
     }
 }
 

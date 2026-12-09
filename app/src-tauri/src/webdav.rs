@@ -146,7 +146,7 @@ async fn protected_media(
 }
 
 const INDEX_TTL: Duration = crate::file_inventory::POLL_INTERVAL;
-const MAX_LISTED_FILES: usize = 50_000;
+const MAX_LISTED_FILES: usize = 1_000_000;
 type DavFolderFile = (i32, String, u64, SystemTime, bool);
 const READ_CHUNK_SIZE: i32 = 524_288;
 const CDN_ALIGNMENT: u64 = 524_288;

@@ -1350,6 +1350,36 @@ pub async fn cmd_list_forum_topics(
     crate::forum_topics::list_topics(&client, &peer).await
 }
 
+/// List the account's 1:1 Telegram conversations (private chats) as
+/// read-only file sources, in dialog (most-recent-first) order. The
+/// returned ids double as `folder_id` for `cmd_get_files`: the inventory
+/// scan is peer-generic, so a DM's files list exactly like a folder's.
+/// Saved Messages is not included — it already has its own sidebar entry.
+#[tauri::command]
+pub async fn cmd_list_private_chats(
+    app: tauri::AppHandle,
+    owner_id: Option<String>,
+    state: State<'_, TelegramState>,
+) -> Result<Vec<crate::private_chats::PrivateChat>, String> {
+    let account = file_mutation_account(&app, owner_id.as_deref())?;
+    let client = folder_client(state.inner(), &account).await?;
+    let mut dialogs = client.iter_dialogs();
+    let mut candidates = Vec::new();
+    while let Some(dialog) = dialogs.next().await.map_err(|error| error.to_string())? {
+        account.validate()?;
+        if let Peer::User(user) = &dialog.peer {
+            candidates.push(crate::private_chats::PrivateChatCandidate {
+                id: user.raw.id(),
+                name: user.full_name(),
+                username: user.username().map(str::to_string),
+                is_bot: user.is_bot(),
+                is_self: user.is_self(),
+            });
+        }
+    }
+    Ok(crate::private_chats::classify_private_chats(candidates))
+}
+
 #[tauri::command]
 pub async fn cmd_resolve_topic_for_path(
     path: String,
@@ -1448,7 +1478,7 @@ pub async fn cmd_get_forum_container(
 ) -> Result<Option<FolderMetadata>, String> {
     let account = file_mutation_account(&app, owner_id.as_deref())?;
     let client = folder_client(state.inner(), &account).await?;
-    crate::forum_topics::find_forum_container(&client, &state.peer_cache).await
+    crate::forum_topics::get_forum_container(&client, &state.peer_cache, &account).await
 }
 
 /// Create a topic folder in the index only. The Telegram topic itself is
@@ -2863,6 +2893,8 @@ async fn cmd_upload_file_inner(
     let (_cancellation, mut cancel_rx) = UploadCancellation::register(&tid);
 
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+    crate::commands::utils::forbid_private_chat_mutation(&client, folder_id, &state.peer_cache)
+        .await?;
 
     let max_retries = net_config.retry_attempts();
     let base_ms = net_config.retry_base_backoff_ms();
@@ -3196,6 +3228,8 @@ async fn cmd_upload_file_encrypted(
     let (_cancellation, mut cancel_rx) = UploadCancellation::register(&tid);
 
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+    crate::commands::utils::forbid_private_chat_mutation(&client, folder_id, &state.peer_cache)
+        .await?;
 
     let max_retries = net_config.retry_attempts();
     let base_ms = net_config.retry_base_backoff_ms();
@@ -3525,6 +3559,8 @@ pub async fn cmd_rename_file(
         .ok_or("Client not connected")?;
     account.validate_client(&client).await?;
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+    crate::commands::utils::forbid_private_chat_mutation(&client, folder_id, &state.peer_cache)
+        .await?;
     account.validate()?;
     let messages = client
         .get_messages_by_id(&peer, &[message_id])
@@ -3640,6 +3676,8 @@ pub async fn cmd_delete_file(
         .ok_or("Client not connected")?;
     account.validate_client(&client).await?;
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+    crate::commands::utils::forbid_private_chat_mutation(&client, folder_id, &state.peer_cache)
+        .await?;
     account.validate()?;
     let messages = client
         .get_messages_by_id(&peer, &[message_id])
@@ -4619,6 +4657,20 @@ pub async fn cmd_move_files(
     account.validate_client(&client).await?;
     let source_peer = resolve_peer(&client, source_folder_id, &state.peer_cache).await?;
     let target_peer = resolve_peer(&client, target_folder_id, &state.peer_cache).await?;
+    // Moving into or out of a private chat would write into a 1:1
+    // conversation (forward + delete); private chats are read-only.
+    crate::commands::utils::forbid_private_chat_mutation(
+        &client,
+        source_folder_id,
+        &state.peer_cache,
+    )
+    .await?;
+    crate::commands::utils::forbid_private_chat_mutation(
+        &client,
+        target_folder_id,
+        &state.peer_cache,
+    )
+    .await?;
     account.validate()?;
     let forwarded = client
         .forward_messages(&target_peer, &message_ids, &source_peer)

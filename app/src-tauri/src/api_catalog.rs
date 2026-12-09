@@ -17,7 +17,7 @@ use std::{
 
 /// Longest history walked for one folder; the application's own listing uses
 /// the same ceiling. A folder that reaches it is reported as incomplete.
-pub const MAX_FOLDER_FILES: usize = 50_000;
+pub const MAX_FOLDER_FILES: usize = 1_000_000;
 /// How long a walk is reused. Changes made through the API discard it at once;
 /// changes made elsewhere appear after at most this long.
 const CATALOG_TTL: Duration = Duration::from_secs(240);

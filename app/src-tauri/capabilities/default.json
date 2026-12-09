@@ -12,6 +12,7 @@
   "permissions": [
     "core:default",
     "os:default",
+    "autostart:default",
     "shell:allow-open",
     "store:default",
     "updater:default",

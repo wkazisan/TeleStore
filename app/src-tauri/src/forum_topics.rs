@@ -430,6 +430,35 @@ async fn cache_container(account: &AccountGuard, folder: &FolderMetadata) -> Res
     .await
 }
 
+/// The forum container, if one exists, without creating it. Checks the
+/// locally cached id first: a container created moments ago may not show
+/// up in the dialog scan yet, so a scan-only read would report "no
+/// container" right after a successful create and the UI would look like
+/// nothing happened. Falls back to the marker scan, caching what it finds.
+pub async fn get_forum_container(
+    client: &Client,
+    peer_cache: &Arc<RwLock<HashMap<i64, Peer>>>,
+    account: &AccountGuard,
+) -> Result<Option<FolderMetadata>, String> {
+    if let Some(cached) = cached_container(account).await? {
+        if crate::commands::utils::resolve_peer(client, Some(cached.id), peer_cache)
+            .await
+            .is_ok()
+        {
+            return Ok(Some(cached));
+        }
+        log::warn!(
+            "Cached forum container {} no longer resolves; re-discovering it",
+            cached.id
+        );
+    }
+    if let Some(found) = find_forum_container(client, peer_cache).await? {
+        cache_container(account, &found).await?;
+        return Ok(Some(found));
+    }
+    Ok(None)
+}
+
 /// The forum container, creating it on first use. The chat id is cached
 /// locally; a cached id that no longer resolves falls through to a marker
 /// scan, then to creation. Existing `[TD]` broadcast channels are never
@@ -439,20 +468,7 @@ pub async fn ensure_forum_container(
     peer_cache: &Arc<RwLock<HashMap<i64, Peer>>>,
     account: &AccountGuard,
 ) -> Result<FolderMetadata, String> {
-    if let Some(cached) = cached_container(account).await? {
-        if crate::commands::utils::resolve_peer(client, Some(cached.id), peer_cache)
-            .await
-            .is_ok()
-        {
-            return Ok(cached);
-        }
-        log::warn!(
-            "Cached forum container {} no longer resolves; re-discovering it",
-            cached.id
-        );
-    }
-    if let Some(found) = find_forum_container(client, peer_cache).await? {
-        cache_container(account, &found).await?;
+    if let Some(found) = get_forum_container(client, peer_cache, account).await? {
         return Ok(found);
     }
     let created = create_forum_container(client, peer_cache).await?;

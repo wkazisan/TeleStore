@@ -13,6 +13,10 @@ use tauri::{AppHandle, Manager, State};
 
 const PREFERENCES_FILE: &str = "desktop-preferences.v1.json";
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseBehavior {
@@ -26,6 +30,10 @@ pub struct DesktopPreferences {
     pub schema_version: u8,
     pub background_mode_enabled: bool,
     pub close_behavior: CloseBehavior,
+    /// Launch with Windows on login. True for a fresh install (private build
+    /// default); a missing field in an older preferences file also reads true.
+    #[serde(default = "default_true")]
+    pub start_with_windows: bool,
     pub notifications_enabled: bool,
     pub notify_completed: bool,
     pub notify_failed: bool,
@@ -43,6 +51,7 @@ impl Default for DesktopPreferences {
             schema_version: 1,
             background_mode_enabled: true,
             close_behavior: CloseBehavior::Background,
+            start_with_windows: true,
             notifications_enabled: false,
             notify_completed: true,
             notify_failed: true,

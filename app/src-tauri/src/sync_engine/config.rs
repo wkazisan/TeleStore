@@ -32,7 +32,7 @@ impl SyncSettings {
 impl Default for SyncSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             debounce_ms: 3_000,
             encryption: "inherit".to_string(),
             scanner: default_scanner(),

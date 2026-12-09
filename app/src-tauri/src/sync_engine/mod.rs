@@ -955,7 +955,7 @@ pub(crate) struct RemoteFile {
     pub split_manifest: Option<crate::split_manifest::SplitManifest>,
 }
 
-pub(crate) const MAX_REMOTE_FILES: usize = 50_000;
+pub(crate) const MAX_REMOTE_FILES: usize = 1_000_000;
 
 /// Telegram photos have no filename. Naming each after its message keeps
 /// several photos in one folder from all claiming the same sync path.

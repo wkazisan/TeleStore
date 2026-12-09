@@ -1470,6 +1470,50 @@ fn topics_index_nests_renames_and_deletes_leaves_first() {
 }
 
 #[test]
+fn private_chats_lists_only_other_users_in_dialog_order() {
+    let fixture = Fixture::new();
+    let mut app = Backend::start(&fixture.0);
+    // Fixture dialogs as `cmd_list_private_chats` would collect them: only
+    // `Peer::User` dialogs reach the classifier (channels/groups are
+    // filtered out before it), in dialog (most-recent-first) order.
+    let listed = app.ok(json!({"command":"private_chats","dialogs":[
+        {"id": 11, "name": "Himu", "username": "himu", "is_bot": false, "is_self": false},
+        {"id": 22, "name": "Helper Bot", "username": "helperbot", "is_bot": true, "is_self": false},
+        {"id": 33, "name": "Me", "username": "wkazisan", "is_bot": false, "is_self": true},
+        {"id": 44, "name": "Old Friend", "username": null, "is_bot": false, "is_self": false},
+    ]}));
+    let chats = listed["chats"].as_array().unwrap();
+    assert_eq!(chats.len(), 3);
+    assert_eq!(chats[0]["id"], 11);
+    assert_eq!(chats[0]["name"], "Himu");
+    assert_eq!(chats[0]["username"], "himu");
+    assert_eq!(chats[0]["is_bot"], false);
+    assert_eq!(chats[1]["id"], 22);
+    assert_eq!(chats[1]["is_bot"], true);
+    assert_eq!(chats[2]["id"], 44);
+    assert_eq!(chats[2]["username"], serde_json::Value::Null);
+    // Dialog order is kept; the signed-in account (Saved Messages already
+    // has its own sidebar entry) is dropped.
+    assert!(chats.iter().all(|chat| chat["id"] != 33));
+
+    // Read-only guard: writing into another user's 1:1 chat is blocked,
+    // Saved Messages (self peer) and channel folders are not.
+    let blocked = app.ok(
+        json!({"command":"private_chats","guard":{"is_user_peer":true,"peer_id":11,"self_id":33}}),
+    );
+    assert_eq!(blocked["blocked"], true);
+    let own = app.ok(
+        json!({"command":"private_chats","guard":{"is_user_peer":true,"peer_id":33,"self_id":33}}),
+    );
+    assert_eq!(own["blocked"], false);
+    let channel = app.ok(
+        json!({"command":"private_chats","guard":{"is_user_peer":false,"peer_id":55,"self_id":33}}),
+    );
+    assert_eq!(channel["blocked"], false);
+    app.stop();
+}
+
+#[test]
 fn sync_finishes_an_interrupted_upload_after_restart_without_downloading_it_again() {
     let fixture = Fixture::new();
     let folder = sync_folder(&fixture);
@@ -5726,7 +5770,7 @@ fn local_search_date_window_is_frozen_across_pages_of_one_generation() {
 }
 
 #[test]
-fn configurable_weekly_quota_uses_the_saved_limit_and_releases_failed_transfer_holds() {
+fn unlimited_transfers_ignore_the_saved_weekly_limit_and_release_failed_transfer_holds() {
     let fixture = Fixture::new();
     let today = jiff::Zoned::now().date();
     let monday = today
@@ -5734,12 +5778,8 @@ fn configurable_weekly_quota_uses_the_saved_limit_and_releases_failed_transfer_h
         .unwrap();
     fixture.write("bandwidth.json",json!({"date":monday.to_string(),"up_bytes":0,"down_bytes":0,"limit_bytes":131072,"period":"weekly"}).to_string());
     let mut app = Backend::start(&fixture.0);
-    assert!(
-        app.failure(json!({"command":"bandwidth_hold","bytes":262144,"upload":true}))
-            .contains("limit"),
-        "saved weekly quota must be authoritative"
-    );
-    let held = app.ok(json!({"command":"bandwidth_hold","bytes":65536,"upload":true}));
+    // The saved weekly quota is no longer enforced: a hold above it succeeds.
+    let held = app.ok(json!({"command":"bandwidth_hold","bytes":262144,"upload":true}));
     assert_eq!(held["limit_bytes"], 131072);
     assert_eq!(app.ok(json!({"command":"bandwidth_cancel"}))["up_bytes"], 0);
     app.ok(json!({"command":"bandwidth_hold","bytes":65536,"upload":true}));
@@ -5750,9 +5790,8 @@ fn configurable_weekly_quota_uses_the_saved_limit_and_releases_failed_transfer_h
         restarted.ok(json!({"command":"bandwidth_read"}))["up_bytes"],
         65536
     );
-    assert!(restarted
-        .failure(json!({"command":"bandwidth_hold","bytes":131072}))
-        .contains("limit"));
+    // A further hold above the old remaining quota also succeeds now.
+    restarted.ok(json!({"command":"bandwidth_hold","bytes":131072}));
     restarted.stop();
 }
 
@@ -5797,13 +5836,11 @@ fn quota_rollover_keeps_admission_holds_and_late_cancellation_cannot_refund_new_
     app.ok(json!({"command":"bandwidth_set_limit","bytes":131072}));
     app.ok(json!({"command":"bandwidth_hold","bytes":65536,"upload":true}));
     app.ok(json!({"command":"bandwidth_set_date","date":"2026-10-05"}));
-    assert!(app
-        .failure(json!({"command":"bandwidth_commit_other","bytes":98304}))
-        .contains("limit"));
-    app.ok(json!({"command":"bandwidth_commit_other","bytes":32768}));
+    // The old weekly limit no longer blocks a commit above it.
+    app.ok(json!({"command":"bandwidth_commit_other","bytes":98304}));
     let after = app.ok(json!({"command":"bandwidth_cancel"}));
     assert_eq!(after["up_bytes"], 0);
-    assert_eq!(after["down_bytes"], 32768);
+    assert_eq!(after["down_bytes"], 98304);
     assert_eq!(after["date"], "2026-10-05");
     app.ok(json!({"command":"bandwidth_hold","bytes":32768,"upload":true}));
     app.ok(json!({"command":"bandwidth_resize","bytes":65536}));
@@ -5842,20 +5879,18 @@ fn quota_persistence_failure_keeps_committed_usage_and_blocks_admission_until_re
 }
 
 #[test]
-fn quota_can_shrink_an_admitted_hold_after_the_user_lowers_the_limit() {
+fn lowering_the_saved_limit_no_longer_blocks_growing_an_admitted_hold() {
     let fixture = Fixture::new();
     let mut app = Backend::start(&fixture.0);
     app.ok(json!({"command":"bandwidth_set_limit","bytes":131072}));
     app.ok(json!({"command":"bandwidth_hold","bytes":98304,"upload":true}));
     app.ok(json!({"command":"bandwidth_set_limit","bytes":32768}));
-    assert!(app
-        .failure(json!({"command":"bandwidth_resize","bytes":114688}))
-        .contains("limit"));
-    app.ok(json!({"command":"bandwidth_resize","bytes":65536}));
+    // The lowered limit no longer blocks growing the admitted hold.
+    app.ok(json!({"command":"bandwidth_resize","bytes":114688}));
     app.ok(json!({"command":"bandwidth_commit"}));
     assert_eq!(
         app.ok(json!({"command":"bandwidth_read"}))["up_bytes"],
-        65536
+        114688
     );
     app.stop();
 }
@@ -5903,9 +5938,9 @@ fn quota_corrupt_existing_file_is_preserved_and_cannot_reset_the_limit_or_usage(
         .checked_sub(jiff::Span::new().days(i64::from(today.weekday().to_monday_zero_offset())))
         .unwrap();
     fixture.write("bandwidth.json",json!({"date":monday.to_string(),"up_bytes":32768,"down_bytes":0,"limit_bytes":65536,"period":"weekly"}).to_string());
-    assert!(app
-        .failure(json!({"command":"bandwidth_hold","bytes":65536}))
-        .contains("limit"));
+    // The repaired file's usage is kept, and the old limit no longer blocks.
+    let held = app.ok(json!({"command":"bandwidth_hold","bytes":65536}));
+    assert_eq!(held["limit_bytes"], 65536);
     assert_eq!(
         app.ok(json!({"command":"bandwidth_read"}))["up_bytes"],
         32768
@@ -11902,7 +11937,7 @@ fn video_upload_decoder_deadline_kills_the_owned_process_without_publication_or_
 }
 
 #[test]
-fn video_upload_near_quota_limit_refuses_preview_admission_before_main_file_upload() {
+fn video_upload_preview_admission_is_not_blocked_by_the_old_weekly_quota() {
     let fixture = Fixture::new();
     video_upload_fixture(&fixture, "quota.mp4", false, false);
     let mut app = start_video_upload_backend(&fixture);
@@ -11911,24 +11946,14 @@ fn video_upload_near_quota_limit_refuses_preview_admission_before_main_file_uplo
     let result = app.ok(
         json!({"command":"video_upload_prepare","owner":"101","source":"quota.mp4","mode":"media"}),
     );
-    assert!(
-        result["result"]["error"]
-            .as_str()
-            .unwrap()
-            .contains("bandwidth limit"),
-        "{result}"
-    );
-    assert_eq!(result["preparationCompleted"],false,"Preview quota must be admitted during preparation, before handing back a main-file upload plan");
-    assert_eq!(result["thumbnailRequests"], 0);
-    assert_eq!(result["sendAttempts"], 0);
+    // The old weekly quota no longer refuses preview admission.
     assert_eq!(
-        result["upBytes"], 900,
-        "Failed preview admission must release its own hold while preserving other operations"
+        result["result"]["receipt"],
+        "controlled-telegram-message-303"
     );
+    assert_eq!(result["thumbnailRequests"], 1);
+    assert_eq!(result["sendAttempts"], 1);
     assert_eq!(result["pacerPending"], 0);
-    assert_video_upload_scratch_empty(&fixture);
-    let stats = app.ok(json!({"command":"bandwidth_cancel"}));
-    assert_eq!(stats["up_bytes"], 0);
     app.stop();
 }
 

@@ -1580,7 +1580,7 @@ impl Driver {
             | "read_envelope" => self.dispatch_crypto(request).await,
             "folder_create" | "folder_delete" | "folder_rename" | "folder_layout"
             | "folder_scan" | "group_create" | "folder_assign" | "folder_sign_out"
-            | "folder_rows" | "seed_folder_row" | "topics_index" => {
+            | "folder_rows" | "seed_folder_row" | "topics_index" | "private_chats" => {
                 self.dispatch_folders(request).await
             }
             "staging_root" | "log_start" | "log_emit" | "startup_failure_message" => {
@@ -4855,6 +4855,38 @@ impl Driver {
                 }
                 let mut reply = result;
                 reply["version"] = json!(index.version);
+                Ok(reply)
+            }
+            "private_chats" => {
+                // Real `classify_private_chats` on fixture dialog
+                // descriptors, plus the read-only guard core. No live
+                // Telegram: the grammers `Dialog` -> descriptor mapping in
+                // `cmd_list_private_chats` (only `Peer::User` dialogs are
+                // collected, so channels/groups never reach the classifier)
+                // and the peer resolution in `forbid_private_chat_mutation`
+                // are NOT exercised here.
+                let mut reply = json!({});
+                if let Some(dialogs) = request.get("dialogs").and_then(|value| value.as_array()) {
+                    let candidates = dialogs
+                        .iter()
+                        .map(|dialog| crate::private_chats::PrivateChatCandidate {
+                            id: dialog["id"].as_i64().unwrap_or(0),
+                            name: dialog["name"].as_str().unwrap_or_default().to_string(),
+                            username: dialog["username"].as_str().map(str::to_string),
+                            is_bot: dialog["is_bot"].as_bool().unwrap_or(false),
+                            is_self: dialog["is_self"].as_bool().unwrap_or(false),
+                        })
+                        .collect();
+                    reply["chats"] =
+                        json!(crate::private_chats::classify_private_chats(candidates));
+                }
+                if let Some(guard) = request.get("guard") {
+                    reply["blocked"] = json!(crate::private_chats::private_chat_mutation_blocked(
+                        guard["is_user_peer"].as_bool().unwrap_or(false),
+                        guard["peer_id"].as_i64().unwrap_or(0),
+                        guard["self_id"].as_i64().unwrap_or(0),
+                    ));
+                }
                 Ok(reply)
             }
             "folder_layout" => {

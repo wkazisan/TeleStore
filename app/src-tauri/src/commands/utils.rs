@@ -185,6 +185,32 @@ pub fn map_error(e: impl std::fmt::Display) -> String {
     err_str
 }
 
+/// Private chats are read-only file sources: browsing and downloading are
+/// fine, but writing into someone's 1:1 conversation (upload, rename,
+/// delete, move) is refused. Saved Messages (`folder_id` None, or the
+/// self peer) stays writable.
+pub async fn forbid_private_chat_mutation(
+    client: &Client,
+    folder_id: Option<i64>,
+    peer_cache: &Arc<RwLock<HashMap<i64, Peer>>>,
+) -> Result<(), String> {
+    let Some(folder_id) = folder_id else {
+        return Ok(());
+    };
+    let peer = resolve_peer(client, Some(folder_id), peer_cache).await?;
+    let Peer::User(user) = peer else {
+        return Ok(());
+    };
+    let me = client.get_me().await.map_err(|error| error.to_string())?;
+    if crate::private_chats::private_chat_mutation_blocked(true, user.raw.id(), me.raw.id()) {
+        return Err(
+            "Private chats are read-only: files in a private chat can be browsed and downloaded, but not uploaded, renamed, moved or deleted from here."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// Parse the numeric part of Telegram's normalized FLOOD_WAIT marker.
 /// Callers retain their own case normalization, delay bounds, and retry policy.
 pub(crate) fn flood_wait_seconds(error: &str) -> Option<u64> {

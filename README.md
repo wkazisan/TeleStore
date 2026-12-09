@@ -24,6 +24,10 @@ TeleStore turns Telegram's familiar file storage into a focused, desktop-style w
 > [!IMPORTANT]
 > TeleStore is an independent project and is not affiliated with Telegram FZ-LLC. Files remain subject to Telegram's account, service, and per-file limits. TeleStore should not be treated as literally unlimited storage or as the only backup of important data.
 
+## About this fork
+
+TeleStore is a personal fork of Telegram-Drive by caamer20, renamed to TeleStore and modified for private use — over-2 GB split uploads, forum-topic nested folders, private chats, and no ads or transfer limits. The original project carries no open-source licence (no LICENSE file; GitHub lists it as "Other"), so this fork credits the original author and does not relicense the original code. The fork's changes were built with Muse AI.
+
 ## Contents
 
 - [Download and install](#download-and-install)
@@ -48,7 +52,7 @@ TeleStore turns Telegram's familiar file storage into a focused, desktop-style w
 | **Desktop integrations** | Folder Sync, local REST API, WebDAV, local share links, tray controls, and native notifications |
 | **Privacy** | Local configuration and caches, opt-in crash reporting, loopback-only local servers, and no separate file relay |
 | **Languages** | 24 selectable locales plus automatic system-language selection |
-| **Price** | Every feature is free; an optional one-time $5 supporter license removes sponsor placements for life on up to three supported devices total |
+| **Price** | Every feature is free. This fork shows no sponsor advertisements; the optional one-time $5 supporter license remains available from Settings |
 
 ## Download and install
 

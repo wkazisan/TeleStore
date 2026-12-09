@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, FileWarning, Hash, MessagesSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, FileWarning, Hash, MessagesSquare, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ActiveTopic, TelegramFolder, TopicFolder } from '../../../types';
 
@@ -38,6 +38,19 @@ export default function TopicsSidebarSection({
     // ('' for top-level); null means no create input is open.
     const [newTopicParent, setNewTopicParent] = useState<string | null>(null);
     const [newTopicName, setNewTopicName] = useState('');
+    // Creating the forum container scans the account's channels first, so
+    // it can take a while: show a busy state so a tap never looks dead.
+    const [creatingContainer, setCreatingContainer] = useState(false);
+
+    const handleEnsureTopicContainer = async () => {
+        if (creatingContainer || !onEnsureTopicContainer) return;
+        setCreatingContainer(true);
+        try {
+            await onEnsureTopicContainer();
+        } finally {
+            setCreatingContainer(false);
+        }
+    };
     const [renamingTopic, setRenamingTopic] = useState<string | null>(null);
     const [renameTopicName, setRenameTopicName] = useState('');
 
@@ -81,10 +94,11 @@ export default function TopicsSidebarSection({
             {!topicContainer ? (
                 <button
                     type="button"
-                    onClick={() => void onEnsureTopicContainer?.()}
-                    className="quiet-control flex h-9 w-full items-center gap-2 border border-dashed border-app-border px-3 text-ui font-medium text-app-text-secondary hover:border-app-border-strong hover:text-app-text"
+                    onClick={() => void handleEnsureTopicContainer()}
+                    disabled={creatingContainer}
+                    className="quiet-control flex h-9 w-full items-center gap-2 border border-dashed border-app-border px-3 text-ui font-medium text-app-text-secondary hover:border-app-border-strong hover:text-app-text disabled:opacity-60"
                 >
-                    <Plus className="h-4 w-4" />
+                    {creatingContainer ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                     {t('common.create_group')}
                 </button>
             ) : topicFolders && topicFolders.length === 0 ? (

@@ -5,7 +5,7 @@ type Variant = 'preview' | 'thumbnail';
 type CacheEntry = { src: string; cachedAt: number; bytes: number; variant: Variant };
 const cache = new Map<string, CacheEntry>();
 const pending = new Map<string, Promise<string | null>>();
-const MAX_BYTES = 128 * 1024 * 1024;
+const MAX_BYTES = 512 * 1024 * 1024;
 let cacheGeneration = 0;
 const subscribers = new Set<() => void>();
 let owner: string | null = null;

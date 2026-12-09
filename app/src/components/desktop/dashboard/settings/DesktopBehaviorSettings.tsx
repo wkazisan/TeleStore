@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bell, Eye, MonitorUp, PanelTopClose } from 'lucide-react';
+import { Bell, Eye, MonitorUp, PanelTopClose, Power } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import {
   DEFAULT_DESKTOP_PREFERENCES,
   getDesktopPreferences,
@@ -18,14 +19,19 @@ export function DesktopBehaviorSettings() {
   const [preferences, setPreferences] = useState<DesktopPreferences>(DEFAULT_DESKTOP_PREFERENCES);
   const [permission, setPermission] = useState<NotificationPermission>('prompt');
   const [loaded, setLoaded] = useState(false);
+  // Actual OS autostart state; null until the plugin answers (the saved
+  // preference is the fallback so the toggle never renders unchecked
+  // while the real state is still loading).
+  const [autostartEnabled, setAutostartEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getDesktopPreferences(), getNotificationPermission()])
-      .then(([nextPreferences, nextPermission]) => {
+    void Promise.all([getDesktopPreferences(), getNotificationPermission(), isEnabled().catch(() => null)])
+      .then(([nextPreferences, nextPermission, nextAutostart]) => {
         if (!active) return;
         setPreferences(nextPreferences);
         setPermission(nextPermission);
+        setAutostartEnabled(typeof nextAutostart === 'boolean' ? nextAutostart : nextPreferences.startWithWindows);
       })
       .catch(() => {
         if (active) setPermission('unavailable');
@@ -44,6 +50,19 @@ export function DesktopBehaviorSettings() {
       setPreferences(await updateDesktopPreferences(next));
     } catch {
       setPreferences(previous);
+      toast.error(t('settings.desktop_save_failed'));
+    }
+  };
+
+  const toggleAutostart = async () => {
+    if (autostartEnabled === null) return;
+    const next = !autostartEnabled;
+    setAutostartEnabled(next);
+    try {
+      if (next) await enable(); else await disable();
+      setPreferences(await updateDesktopPreferences({ ...preferences, startWithWindows: next }));
+    } catch {
+      setAutostartEnabled(!next);
       toast.error(t('settings.desktop_save_failed'));
     }
   };
@@ -80,6 +99,12 @@ export function DesktopBehaviorSettings() {
         title={t('settings.desktop_background_mode')}
         description={t('settings.desktop_background_mode_desc')}
         control={<SettingsToggle disabled={!loaded} checked={preferences.backgroundModeEnabled} label={t('settings.desktop_background_mode')} onChange={() => void commit({ backgroundModeEnabled: !preferences.backgroundModeEnabled, closeBehavior: preferences.backgroundModeEnabled ? 'quit' : 'background' })} />}
+      />
+      <SettingsRow
+        icon={<Power className="h-4 w-4 text-telegram-subtext" />}
+        title={t('settings.desktop_autostart')}
+        description={t('settings.desktop_autostart_desc')}
+        control={<SettingsToggle disabled={!loaded || autostartEnabled === null} checked={autostartEnabled ?? preferences.startWithWindows} label={t('settings.desktop_autostart')} onChange={() => void toggleAutostart()} />}
       />
       <SettingsRow
         icon={<Bell className="h-4 w-4 text-telegram-subtext" />}

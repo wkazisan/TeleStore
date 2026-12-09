@@ -20,7 +20,7 @@ import {
 } from '../../../services/imagePreviewCache';
 import i18n from '../../../i18n';
 
-const MAX_PREFETCH_BYTES = 25 * 1024 * 1024;
+const MAX_PREFETCH_BYTES = 100 * 1024 * 1024;
 const MIN_IMAGE_ZOOM = 0.25;
 const MAX_IMAGE_ZOOM = 16;
 const IMAGE_ZOOM_STEP = 1.25;

@@ -1,5 +1,5 @@
 import { lazy, useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { Folder, Download, Menu, LogOut, RefreshCw, UploadCloud, MoreVertical, Trash2, Pencil, Globe, Shield, Lock, ChevronDown, Share2, Link, Copy, Check, X, Loader2, Wifi, Activity, Zap, Eye, EyeOff, HelpCircle, ExternalLink, Pause, Play, RotateCcw, CheckCircle2, Database, Heart, Plus, Hash, MessagesSquare } from 'lucide-react';
+import { Folder, Download, Menu, LogOut, RefreshCw, UploadCloud, MoreVertical, Trash2, Pencil, Globe, Shield, Lock, ChevronDown, Share2, Link, Copy, Check, X, Loader2, Wifi, Activity, Zap, Eye, EyeOff, HelpCircle, ExternalLink, Pause, Play, RotateCcw, CheckCircle2, Database, Heart, Plus, Hash, MessagesSquare, MessageCircle, Bot } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
@@ -9,17 +9,16 @@ import { toast } from 'sonner';
 import { BottomNavBar } from './BottomNavBar';
 import { TouchFileList } from './TouchFileList';
 import { ThemeToggle } from '../shared/ThemeToggle';
-import AdsterraBanner from '../shared/AdsterraBanner';
 import { DriveConceptTour } from '../desktop/dashboard/DriveConceptTour';
 import { ActionPopover, ActionItem } from './ActionPopover';
 import { ShareDialog } from '../desktop/dashboard/ShareDialog';
 import { RenameFolderSheet } from './RenameFolderSheet';
 import { MobileSupporterCard } from './MobileSupporterCard';
-import { SupporterOfferDialog } from '../shared/SupporterOfferDialog';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useTelegramConnection } from '../../hooks/useTelegramConnection';
 import { useFileUpload } from '../../hooks/useFileUpload';
 import { useTopicFolders } from '../../hooks/useTopicFolders';
+import { usePrivateChats } from '../../hooks/usePrivateChats';
 import { useFileDownload } from '../../hooks/useFileDownload';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { formatBytes, isMediaFile, isPdfFile, isImageFile, nativeShareOrCopy, copyToClipboard } from '../../utils';
@@ -38,9 +37,6 @@ import { evaluateAndroidTransferPolicy, type AndroidTransferEnvironment } from '
 import { effectiveVideoUploadMode } from '../../services/videoUploadMode';
 import {
   shouldOfferNewSupporterPurchase,
-  shouldShowSupporterPrompt,
-  SUPPORTER_VALUE_MOMENT_EVENT,
-  type SupporterPromptTrigger,
 } from '../../services/supporterVisibility';
 import i18n from '../../i18n';
 
@@ -89,7 +85,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   const { settings, updateSetting, isLoaded: settingsLoaded } = useSettings();
   const { status: supporterStatus } = useSupporter();
   const [showHelp, setShowHelp] = useState(false);
-  const [supporterOfferTrigger, setSupporterOfferTrigger] = useState<SupporterPromptTrigger | null>(null);
 
   // ── Android deep-link listener (https://t.me/ links) ──────────────────
   useEffect(() => {
@@ -190,6 +185,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
     renameFolder: renameTopicFolder,
     deleteFolder: deleteTopicFolder,
   } = useTopicFolders(accountId);
+  const { privateChats } = usePrivateChats(accountId);
   const effectiveTopicId = activeTopic?.topicId ?? null;
 
   // A topic is only valid while its container is the active folder; any other navigation clears it.
@@ -203,14 +199,22 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
     setIsSidebarOpen(false);
   }, [setActiveFolderId, topicContainer]);
 
+  // Creating the forum container scans the account's channels first, so
+  // it can take a while: show a busy state so a tap never looks dead.
+  const [creatingContainer, setCreatingContainer] = useState(false);
+
   const handleEnsureTopicContainer = useCallback(async () => {
+    if (creatingContainer) return;
+    setCreatingContainer(true);
     try {
       const container = await ensureTopicContainer();
       setActiveFolderId(container.id);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCreatingContainer(false);
     }
-  }, [ensureTopicContainer, setActiveFolderId]);
+  }, [creatingContainer, ensureTopicContainer, setActiveFolderId]);
 
   const handleCreateTopicFolderPrompt = useCallback(async (parentPath: string) => {
     const name = prompt(t('files.folder_name'));
@@ -437,13 +441,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   ]);
 
   // The in-app sponsor placement is TV-safe and remains available to free users.
-  // Keep it suppressed during media, previews, dialogs, and active transfers so it
-  // never covers playback controls or interrupts a bandwidth-sensitive operation.
-  const adVisible = !playingFile && !pdfFile && !previewFile && !shareFile && !bulkShareLinks
-    && !showHelp && !supporterOfferTrigger && settings.driveTourSeen
-    && !uploadQueue.some(item => ['pending', 'uploading', 'downloading', 'encrypting', 'verifying'].includes(item.status))
-    && !downloadQueue.some(item => ['pending', 'cooldown', 'downloading', 'decrypting', 'verifying'].includes(item.status));
-
   const activeUploadCount = uploadQueue.filter(item => ['pending', 'uploading', 'downloading', 'encrypting', 'verifying'].includes(item.status)).length;
   const activeDownloadCount = downloadQueue.filter(item => ['pending', 'cooldown', 'downloading', 'decrypting', 'verifying'].includes(item.status)).length;
   const pausedUploadCount = uploadQueue.filter(item => item.status === 'paused').length;
@@ -649,7 +646,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   const [renameFolder, setRenameFolder] = useState<{ id: number; name: string } | null>(null);
 
   const openMobileSupporter = useCallback(() => {
-    setSupporterOfferTrigger(null);
     setActiveTab('settings');
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
@@ -657,47 +653,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
       });
     });
   }, []);
-
-  const showSupporterOffer = useCallback((trigger: SupporterPromptTrigger) => {
-    if (!settingsLoaded || !settings.driveTourSeen) return;
-    if (!shouldShowSupporterPrompt(supporterStatus, settings.supporterPromptLastShownAt)) return;
-    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-    if (playingFile || pdfFile || previewFile || shareFile || bulkShareLinks || showHelp
-      || folderActionMenu || renameFolder || isSidebarOpen) return;
-
-    updateSetting('supporterPromptLastShownAt', Date.now());
-    setSupporterOfferTrigger(trigger);
-  }, [
-    bulkShareLinks,
-    folderActionMenu,
-    isSidebarOpen,
-    pdfFile,
-    playingFile,
-    previewFile,
-    renameFolder,
-    settings.driveTourSeen,
-    settings.supporterPromptLastShownAt,
-    settingsLoaded,
-    shareFile,
-    showHelp,
-    supporterStatus,
-    updateSetting,
-  ]);
-
-  useEffect(() => {
-    if (supporterStatus.ad_free) setSupporterOfferTrigger(null);
-  }, [supporterStatus.ad_free]);
-
-  useEffect(() => {
-    const handleValueMoment = (event: Event) => {
-      const moment = (event as CustomEvent<{ moment?: SupporterPromptTrigger }>).detail?.moment;
-      if (moment === 'upload_completed' || moment === 'download_completed') {
-        showSupporterOffer(moment);
-      }
-    };
-    window.addEventListener(SUPPORTER_VALUE_MOMENT_EVENT, handleValueMoment);
-    return () => window.removeEventListener(SUPPORTER_VALUE_MOMENT_EVENT, handleValueMoment);
-  }, [showSupporterOffer]);
 
   const handleFolderVisibilityToggle = useCallback(async (folder: TelegramFolder) => {
     const isPublic = folder.is_public || !!folder.username;
@@ -922,7 +877,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
     if (!isAndroid) return;
     const androidWindow = window as typeof window & { __telegramDriveHandleAndroidBack?: () => boolean };
     androidWindow.__telegramDriveHandleAndroidBack = () => {
-      if (supporterOfferTrigger) { setSupporterOfferTrigger(null); return true; }
       if (playingFile) { setPlayingFile(null); return true; }
       if (pdfFile) { setPdfFile(null); return true; }
       if (previewFile) { setPreviewFile(null); return true; }
@@ -938,7 +892,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
       return false;
     };
     return () => { delete androidWindow.__telegramDriveHandleAndroidBack; };
-  }, [activeFolderId, activeTab, bulkShareLinks, folderActionMenu, isAndroid, isSidebarOpen, pdfFile, playingFile, previewFile, renameFolder, selectedIds.length, setActiveFolderId, shareFile, showHelp, supporterOfferTrigger]);
+  }, [activeFolderId, activeTab, bulkShareLinks, folderActionMenu, isAndroid, isSidebarOpen, pdfFile, playingFile, previewFile, renameFolder, selectedIds.length, setActiveFolderId, shareFile, showHelp]);
 
   return (
     <div className={`absolute inset-0 flex flex-col bg-telegram-bg text-telegram-text overflow-hidden select-none font-sans ${isTelevision ? 'tv-shell' : ''}`}>
@@ -1249,7 +1203,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
               {bandwidth && (
                 <div className="py-2">
                   <div className="flex items-center justify-between gap-3">
-                    <div><p className="text-xs font-medium">250 GB weekly limit</p><p className="text-[10px] text-telegram-subtext">Uploads and downloads reset Monday</p></div>
+                    <div><p className="text-xs font-medium">Used this week</p><p className="text-[10px] text-telegram-subtext">Usage resets Monday</p></div>
                     <p className="text-[11px] font-mono font-semibold text-telegram-text">
                       <span className="text-emerald-400">↑ {formatBytes(bandwidth.up_bytes)}</span>
                       {' · '}
@@ -1549,16 +1503,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
                 <div className="w-10 h-px bg-telegram-border" />
 
                 <div className="text-center space-y-2.5">
-                  <p className="text-xs font-semibold text-telegram-text">Cameron Amer</p>
-
-                  <button
-                    onClick={(e) => { e.preventDefault(); openUrl('https://www.cameronamer.com'); }}
-                    className="flex items-center justify-center gap-1.5 text-[11px] text-telegram-primary hover:text-telegram-primary/80 transition-colors cursor-pointer"
-                  >
-                    <Globe className="w-3 h-3" />
-                    www.cameronamer.com
-                  </button>
-
                   <button
                     onClick={(e) => { e.preventDefault(); openUrl('https://github.com/wkazisan/Telegram-Drive'); }}
                     className="flex items-center justify-center gap-1.5 text-[11px] text-telegram-primary hover:text-telegram-primary/80 transition-colors cursor-pointer"
@@ -1686,9 +1630,10 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
           {!topicContainer ? (
             <button
               onClick={() => void handleEnsureTopicContainer()}
-              className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-telegram-subtext border border-dashed border-telegram-border/60 hover:text-telegram-text"
+              disabled={creatingContainer}
+              className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-telegram-subtext border border-dashed border-telegram-border/60 hover:text-telegram-text disabled:opacity-60"
             >
-              <Plus className="h-4 w-4" />
+              {creatingContainer ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
               {t('common.create_group')}
             </button>
           ) : topicFolders.length === 0 ? (
@@ -1740,6 +1685,36 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
               </div>
             );
           })}
+
+          {/* Private (1:1) chats as read-only file sources, same data as the
+              desktop sidebar section; selecting one opens its files. */}
+          {privateChats.length > 0 && (
+            <>
+              <div className="my-2 h-px bg-telegram-border/30" />
+              <div className="flex items-center justify-between px-3.5 pb-1 pt-1">
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-telegram-subtext">
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Private Chats
+                </span>
+              </div>
+              {privateChats.map(chat => {
+                const isActive = activeFolderId === chat.id;
+                return (
+                  <button
+                    key={chat.id}
+                    onClick={() => { setActiveTopic(null); setActiveFolderId(chat.id); setIsSidebarOpen(false); }}
+                    title={chat.username ? `@${chat.username}` : chat.name}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`flex w-full items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${isActive ? 'bg-telegram-primary/15 text-telegram-primary border border-telegram-primary/15' : 'text-telegram-subtext hover:bg-telegram-hover/40 hover:text-telegram-text border border-transparent'}`}
+                  >
+                    <MessageCircle className={`h-3.5 w-3.5 flex-shrink-0 ${isActive ? 'text-telegram-primary' : ''}`} />
+                    <span className="flex-1 truncate text-left">{chat.name}</span>
+                    {chat.is_bot && <Bot className="h-3.5 w-3.5 flex-shrink-0 text-telegram-subtext" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </>
+          )}
         </nav>
 
         {/* Action Panel & Connection Status */}
@@ -1784,16 +1759,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
 
       {/* Floating Bottom Nav Bar */}
       <BottomNavBar activeTab={activeTab} setActiveTab={setActiveTab} isAndroid={isAndroid} isTelevision={isTelevision} />
-
-      {/* Adsterra Banner (Android only) — z-[60] keeps it above the BottomNavBar (z-50).
-           Positioned at bottom-[144px] to sit cleanly above the nav bar (~60px tall, at bottom-20=80px). */}
-      <div className={`fixed bottom-[144px] left-0 right-0 z-[60] ${isTelevision ? 'tv-sponsor-placement' : ''}`}>
-        <AdsterraBanner
-          visible={adVisible}
-          onSupport={openMobileSupporter}
-          onManualDismiss={() => showSupporterOffer('ad_dismissed')}
-        />
-      </div>
 
       {/* Previews Overlays (Media, PDF & Images) */}
       {playingFile && (
@@ -1851,15 +1816,6 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
       )}
 
       {showHelp && <LazyFeatureBoundary><LazyHelpCenterDialog onClose={() => setShowHelp(false)} /></LazyFeatureBoundary>}
-
-      {supporterOfferTrigger && (
-        <SupporterOfferDialog
-          trigger={supporterOfferTrigger}
-          presentation={isTelevision ? 'tv-dialog' : 'bottom-sheet'}
-          onClose={() => setSupporterOfferTrigger(null)}
-          onOpenSupporter={openMobileSupporter}
-        />
-      )}
 
       {/* Bulk Share Results Modal */}
       {bulkShareLinks && (

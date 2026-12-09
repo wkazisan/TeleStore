@@ -2,10 +2,9 @@ import { expect, test } from '@playwright/test';
 import { desktopFixture, nativeCalls, openSettings } from './desktop-fixture';
 
 for (const supporterState of ['active', 'needs_refresh'] as const) {
-  test(`${supporterState} entitlement suppresses ads while loading, after refresh failure, and on restart`, async ({ page }) => {
+  test(`${supporterState} entitlement shows no sponsor surfaces, and the license UI still works`, async ({ page }) => {
     await desktopFixture(page, { supporterState, holdSupporter: true });
     await page.goto('/');
-    await expect(page.getByText('Checking sponsor access', { exact: true })).toBeVisible();
     await expect(page.getByRole('complementary', { name: /Sponsored advertisement/ })).toHaveCount(0);
     await expect(page.locator('iframe[title="Sponsored"]')).toHaveCount(0);
     await page.evaluate(() => (window as any).__desktopTest.releaseSupporter());
@@ -48,18 +47,19 @@ test('an expired existing purchase restores ad-free access without a second chec
   expect(await nativeCalls(page, 'cmd_activate_supporter')).toHaveLength(1);
 });
 
-test('an open sponsor gateway closes automatically for verified active and offline-grace supporters', async ({ page }) => {
+test('no sponsor gateway appears for inactive, active or offline-grace supporters', async ({ page }) => {
   await desktopFixture(page, { supporterState: 'inactive', gatewaySeen: false });
-  for (const target of ['active', 'needs_refresh']) {
+  for (const target of ['inactive', 'active', 'needs_refresh'] as const) {
     await page.goto('/');
-    const gateway = page.getByRole('dialog', { name: 'A quick message from our sponsor' });
-    await expect(gateway).toBeVisible();
+    await expect(page.getByText('Holiday folder photo.jpg', { exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'A quick message from our sponsor' })).toHaveCount(0);
+    await expect(page.getByRole('complementary', { name: /Sponsored advertisement/ })).toHaveCount(0);
     await page.evaluate(value => {
       (window as any).__desktopTest.supporterState = value;
       window.dispatchEvent(new Event('online'));
     }, target);
-    await expect(gateway).toHaveCount(0);
     await expect(page.getByText('Holiday folder photo.jpg', { exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'A quick message from our sponsor' })).toHaveCount(0);
     await expect(page.getByRole('complementary', { name: /Sponsored advertisement/ })).toHaveCount(0);
     expect((await nativeCalls(page, 'plugin:store|set')).some(call => ['ad_gateway_passed', 'ad_click_thanks'].includes(call.args.key))).toBe(false);
     expect(await nativeCalls(page, 'plugin:shell|open')).toHaveLength(0);
@@ -70,7 +70,6 @@ test('an open sponsor gateway closes automatically for verified active and offli
 test('a free account can browse, accept the terms, resume the same checkout, and activate its lifetime receipt', async ({ page }) => {
   await desktopFixture(page, { supporterState: 'inactive', gatewaySeen: false, simulateCheckout: true });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Continue to files', exact: true }).click();
   await expect(page.getByText('Holiday folder photo.jpg', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Saved Messages', exact: true }).click();
   await expect(page.getByText('Holiday saved photo.jpg', { exact: true })).toBeVisible();

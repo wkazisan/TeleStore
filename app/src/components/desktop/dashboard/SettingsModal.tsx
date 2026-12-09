@@ -784,7 +784,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
                                         icon={<Upload className="h-4 w-4 text-telegram-subtext" />}
                                         title={t('settings.concurrent_uploads')}
                                         description={t('settings.max_uploads_desc')}
-                                        control={<SettingsStepper value={settings.maxConcurrentUploads} minimum={1} maximum={10} label={t('settings.concurrent_uploads')} onChange={value => updateSetting('maxConcurrentUploads', value)} />}
+                                        control={<SettingsStepper value={settings.maxConcurrentUploads} minimum={1} maximum={32} label={t('settings.concurrent_uploads')} onChange={value => updateSetting('maxConcurrentUploads', value)} />}
                                     />
                                 )}
 
@@ -792,7 +792,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general', 
                                     icon={<Download className="h-4 w-4 text-telegram-subtext" />}
                                     title={t('settings.concurrent_downloads')}
                                     description={t('settings.max_downloads_desc')}
-                                    control={<SettingsStepper value={settings.maxConcurrentDownloads} minimum={1} maximum={10} label={t('settings.concurrent_downloads')} onChange={value => updateSetting('maxConcurrentDownloads', value)} />}
+                                    control={<SettingsStepper value={settings.maxConcurrentDownloads} minimum={1} maximum={32} label={t('settings.concurrent_downloads')} onChange={value => updateSetting('maxConcurrentDownloads', value)} />}
                                 />
 
                                 <SettingsRow icon={<FolderArchive className="h-4 w-4 text-telegram-subtext" />} title={t('settings.zip_before_upload')} description={t('settings.zip_folders_desc')} control={<SettingsToggle checked={settings.zipFolders} label={t('settings.zip_before_upload')} onChange={() => updateSetting('zipFolders', !settings.zipFolders)} />} />

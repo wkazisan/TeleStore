@@ -57,6 +57,15 @@ export interface TopicFolder {
   missing: boolean;
 }
 
+/** One 1:1 Telegram conversation, listed as a read-only file source (see `private_chats.rs`). */
+export interface PrivateChat {
+  /** Telegram user id. Doubles as the `folder_id` for `cmd_get_files`. */
+  id: number;
+  name: string;
+  username?: string | null;
+  is_bot: boolean;
+}
+
 /** The topic folder the file list and uploads are currently scoped to. */
 export interface ActiveTopic {
   /** Full virtual path, e.g. `Photos/2024`. */

@@ -7,6 +7,8 @@ export interface DesktopPreferences {
   schemaVersion: number;
   backgroundModeEnabled: boolean;
   closeBehavior: DesktopCloseBehavior;
+  /** Launch with Windows on login. Default on for this private build. */
+  startWithWindows: boolean;
   notificationsEnabled: boolean;
   notifyCompleted: boolean;
   notifyFailed: boolean;
@@ -27,6 +29,7 @@ export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   schemaVersion: 1,
   backgroundModeEnabled: true,
   closeBehavior: 'background',
+  startWithWindows: true,
   notificationsEnabled: false,
   notifyCompleted: true,
   notifyFailed: true,

@@ -12,6 +12,7 @@ export async function desktopFixture(page: Page, options: {
   accountFailures?: number;
   searchJourney?: boolean;
   holdFiles?: boolean;
+  holdForumContainer?: boolean;
   holdStartupHealth?: boolean;
   holdSupporter?: boolean;
   simulateCheckout?: boolean;
@@ -40,6 +41,8 @@ export async function desktopFixture(page: Page, options: {
   populatedTransfers?: boolean;
   /** Persist the controlled native queue and its call history through document reload. */
   persistTransfersAcrossReload?: boolean;
+  /** Whether the mocked OS autostart state starts enabled; defaults to true. */
+  autostartEnabled?: boolean;
   networkEnabled?: boolean;
   platform?: 'windows' | 'android';
   isTelevision?: boolean;
@@ -61,6 +64,8 @@ export async function desktopFixture(page: Page, options: {
     const fileGate = new Promise<void>(resolve => { releaseFiles = resolve; });
     let releaseThumbnails: (() => void) | undefined;
     const thumbnailGate = new Promise<void>(resolve => { releaseThumbnails = resolve; });
+    let releaseForumContainer: (() => void) | undefined;
+    const forumContainerGate = new Promise<void>(resolve => { releaseForumContainer = resolve; });
     const supporterGate = new Promise<void>(resolve => { releaseSupporter = resolve; });
     let releaseSearch:(()=>void)|undefined;const searchGate=new Promise<void>(resolve=>{releaseSearch=resolve;});
     let releaseStartupHealth: (()=>void) | undefined;
@@ -95,6 +100,10 @@ export async function desktopFixture(page: Page, options: {
       completedFileRequests: [] as { ownerId: string; requestId: string }[],
       releaseFiles: () => { state.holdFiles = false; releaseFiles?.(); },
       releaseSupporter: () => { state.holdSupporter = false; releaseSupporter?.(); },
+      forumContainer: null as { id: number; name: string; parent_id: null; username: null; is_public: boolean; group_id: null; display_order: number } | null,
+      holdForumContainer: options.holdForumContainer ?? false,
+      autostartEnabled: options.autostartEnabled ?? true,
+      releaseForumContainer: () => { state.holdForumContainer = false; releaseForumContainer?.(); },
       emit: (event: string, payload: any) => {
         for (const [id, listener] of listeners) if (listener.event === event) callbacks.get(listener.handler)?.({ id, event, payload });
       },
@@ -190,6 +199,23 @@ export async function desktopFixture(page: Page, options: {
             return command === 'cmd_create_folder' ? created : true;
           }
           if (command === 'cmd_get_enriched_folders' || command === 'cmd_scan_folders') return [{ id: 9, name: 'Photos', file_count: 1 }];
+          // Forum container: absent until created; the create stores it so
+          // a later read finds it (the real bug was the read missing a
+          // container created moments earlier).
+          if (command === 'cmd_get_forum_container') return state.forumContainer;
+          if (command === 'cmd_list_topic_folders') return [];
+          if (command === 'cmd_ensure_forum_container') {
+            if (state.holdForumContainer) await forumContainerGate;
+            state.forumContainer ??= { id: 77, name: 'TeleStore Forum', parent_id: null, username: null, is_public: false, group_id: null, display_order: 0 };
+            return state.forumContainer;
+          }
+          // Private chats: two 1:1 conversations (a person and a bot); the
+          // signed-in account itself is never listed (Saved Messages has
+          // its own sidebar entry).
+          if (command === 'cmd_list_private_chats') return [
+            { id: 101, name: 'Himu', username: 'himu', is_bot: false },
+            { id: 102, name: 'Helper Bot', username: 'helperbot', is_bot: true },
+          ];
           // Folder Sync: settings and mappings are kept by this fixture; the
           // plan a preview returns is a stand-in for the native planner.
           if (command === 'cmd_get_sync_settings') return state.sync.settings;
@@ -334,6 +360,11 @@ export async function desktopFixture(page: Page, options: {
             return 101;
           }
           if (command === 'plugin:updater|install') { if (state.installFails) throw new Error('Disk unavailable'); return; }
+          // Autostart plugin: the mocked OS state starts enabled unless the
+          // fixture says otherwise; enable/disable flip it like the OS would.
+          if (command === 'plugin:autostart|is_enabled') return state.autostartEnabled;
+          if (command === 'plugin:autostart|enable') { state.autostartEnabled = true; return; }
+          if (command === 'plugin:autostart|disable') { state.autostartEnabled = false; return; }
           return null;
           } finally {
             if (options.persistTransfersAcrossReload) sessionStorage.setItem('desktop-e2e-native-transfers', JSON.stringify({ jobs: state.jobs, calls: state.calls }));

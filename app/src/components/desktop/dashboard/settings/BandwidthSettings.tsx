@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { invoke } from '@tauri-apps/api/core';
 import { useSettings } from '../../../../context/SettingsContext';
 import { formatBytes } from '../../../../utils';
 import type { BandwidthWindow } from '../../../../types/settings';
@@ -11,31 +9,7 @@ const minutes = (value: string) => { const [hour, minute] = value.split(':').map
 
 export function BandwidthSettings() {
   const { t, i18n } = useTranslation();
-  const { settings, updateSetting, isLoaded } = useSettings();
-  const [quota, setQuota] = useState('');
-  const [savedQuota, setSavedQuota] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!isLoaded) return;
-    let cancelled = false;
-    void invoke<{ limit_bytes: number }>('cmd_get_bandwidth').then(stats => {
-      if (cancelled) return;
-      const value = String(stats.limit_bytes / 1024 ** 3);
-      setQuota(value); setSavedQuota(value); setFailed(false);
-    }, () => { if (!cancelled) setFailed(true); });
-    return () => { cancelled = true; };
-  }, [isLoaded]);
-  const save = async () => {
-    const bytes = Math.round(Number(quota) * 1024 ** 3);
-    if (!Number.isSafeInteger(bytes) || bytes <= 0) { setFailed(true); return; }
-    setSaving(true);
-    try {
-      const stats = await invoke<{ limit_bytes: number }>('cmd_set_weekly_quota', { limitBytes: bytes });
-      const value = String(stats.limit_bytes / 1024 ** 3);
-      setQuota(value); setSavedQuota(value); setFailed(false);
-    } catch { setFailed(true); } finally { setSaving(false); }
-  };
+  const { settings, updateSetting } = useSettings();
   const windows = settings.bandwidthWindows;
   const edit = (index: number, patch: Partial<BandwidthWindow>) => updateSetting('bandwidthWindows', windows.map((window, i) => i === index ? { ...window, ...patch } : window));
   const rate = (label: string, value: number, change: (value: number) => void) => <label className="block text-xs text-telegram-subtext space-y-1">
@@ -43,12 +17,6 @@ export function BandwidthSettings() {
     <input type="range" min={0} max={5120} step={128} value={value} onChange={event => change(Number(event.target.value))} className="w-full accent-telegram-primary" />
   </label>;
   return <section className="rounded-lg bg-telegram-hover/50 p-3 space-y-3" aria-label={t('settings.bandwidth_throttle')}>
-    <label className="flex items-center justify-between gap-2 text-sm text-telegram-text">
-      <span>{t('settings.weekly_quota')}</span>
-      <input type="number" min="0" step="any" value={quota} disabled={saving} onChange={event => setQuota(event.target.value)} className="w-24 rounded border border-telegram-border bg-telegram-bg p-1" />
-      <button type="button" onClick={() => void save()} disabled={saving || quota === '' || quota === savedQuota} className="rounded border border-telegram-border px-2 py-1 disabled:opacity-40">{t('common.save')}</button>
-    </label>
-    {failed && <p role="alert" className="text-xs text-red-400">{t('common.operation_failed')}</p>}
     {rate(t('settings.download_limit'), settings.bandwidthLimitDownKBs, value => updateSetting('bandwidthLimitDownKBs', value))}
     <div className="flex items-center justify-between gap-2 text-sm text-telegram-text">
       <span>{t('settings.bandwidth_schedule')}</span>

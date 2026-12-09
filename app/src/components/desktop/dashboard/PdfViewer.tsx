@@ -16,7 +16,7 @@ import i18n from '../../../i18n';
 import { toast } from 'sonner';
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-const PDF_CACHE_LIMIT_BYTES = 25 * 1024 * 1024;
+const PDF_CACHE_LIMIT_BYTES = 100 * 1024 * 1024;
 const PAGE_PREFETCH_ROOT_MARGIN = '1000px 0px';
 
 interface StreamInfo {

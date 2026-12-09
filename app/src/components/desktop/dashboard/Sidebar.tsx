@@ -14,13 +14,20 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { quietMetrics } from '../../../design/contracts';
-import { CreateFolderDialog } from './CreateFolderDialog';
+// The create-folder dialog loads as its own chunk (same lazy pattern as
+// the Topics/private-chats sections): it only renders on user action, so
+// it must not sit in the desktop route chunk. This keeps the route under
+// its bundle budget after the private-chats section was added.
+const CreateFolderDialog = lazy(() => import('./CreateFolderDialog').then(module => ({ default: module.CreateFolderDialog })));
 import { SyncStatusBadge } from '../sync/SyncStatusBadge';
 
 const ExistingChannelHelp = lazy(() => import('./ExistingChannelHelp'));
 // The Topics section loads as its own chunk so the desktop route stays
 // under its bundle budget; it sits below the folder list.
 const TopicsSidebarSection = lazy(() => import('./TopicsSidebarSection'));
+// Same lazy treatment as the Topics section: the private-chat list sits
+// below the folder list and loads a beat after the rest of the sidebar.
+const PrivateChatsSidebarSection = lazy(() => import('./PrivateChatsSidebarSection'));
 
 const PRESET_COLORS = [
     '#3B82F6', // Blue
@@ -434,6 +441,18 @@ export function Sidebar({
                             />
                         </Suspense>
                     )}
+
+                    {/* Private (1:1) chats as read-only file sources. Selecting a chat
+                        opens its files like a folder; the Dashboard clears any active
+                        topic when the folder changes (see DesktopDashboard). */}
+                    {!settings.sidebarCollapsed && isConnected && (
+                        <Suspense fallback={<div className="min-h-11" aria-hidden="true" />}>
+                            <PrivateChatsSidebarSection
+                                activeChatId={activeFolderId}
+                                onSelectChat={id => { onSmartViewChange?.(null); setActiveFolderId(id); }}
+                            />
+                        </Suspense>
+                    )}
                 </nav>
             {/* Sticky Create Folder section — always visible above the footer */}
             {!settings.sidebarCollapsed && (
@@ -454,7 +473,9 @@ export function Sidebar({
             )}
 
             {showNewFolderInput && (
-                <CreateFolderDialog onClose={() => setShowNewFolderInput(false)} onCreate={onCreate} />
+                <Suspense fallback={null}>
+                    <CreateFolderDialog onClose={() => setShowNewFolderInput(false)} onCreate={onCreate} />
+                </Suspense>
             )}
 
             <div className={`flex flex-col border-t border-app-border-subtle p-2 ${settings.sidebarCollapsed ? 'items-center gap-2' : 'gap-2'}`}>

@@ -10,6 +10,8 @@ export interface SyncPair {
   id: number;
   localPath: string;
   channelId: number;
+  /** Forum-topic target inside the container channel (`null` = plain `[TD]` channel). */
+  topicId?: number | null;
   folderKey: string;
   label: string | null;
   syncDirection: 'bidirectional' | 'upload_only' | 'download_only';
@@ -53,6 +55,8 @@ export interface SyncPreviewRequest {
   pairId: number | null;
   localPath: string;
   channelId: number;
+  /** Forum-topic target inside the container channel (`null` = plain `[TD]` channel). */
+  topicId?: number | null;
   syncDirection: SyncDirection;
   preferences: SyncPreferences;
 }
@@ -83,6 +87,8 @@ export interface SyncPairSaveOptions {
   preferences: SyncPreferences;
   previewToken: string;
   isActive: boolean;
+  /** Forum-topic target inside the container channel (`null` = plain `[TD]` channel). */
+  topicId?: number | null;
 }
 
 export interface SyncLogEntry {

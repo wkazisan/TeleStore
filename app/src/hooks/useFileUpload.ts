@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { DropUploadResult, DroppedPathValidation, QueueItem, UploadProtectionIntent, ActiveTopic } from '../types';
+import { DropUploadResult, DroppedPathValidation, LocalFolderFile, QueueItem, TelegramFolder, UploadProtectionIntent, ActiveTopic } from '../types';
 import { isAndroidPlatform, showFileDialogFallback, pickWithFallback } from '../utils';
 import { useSettings } from '../context/SettingsContext';
 import type { Store } from '@tauri-apps/plugin-store';
@@ -579,11 +579,16 @@ export function useFileUpload(
         return stageProtectionForFiles(count, selection.mode, false, selection.protectMetadata);
     };
 
-    /** Queues a set of file paths with an explicit, non-secret protection intent. */
+    /** Queues a set of file paths with an explicit, non-secret protection intent.
+     * `topicPathByPath` optionally maps an absolute file path to the full topic
+     * path it belongs to (forum container). Used by folder upload so each
+     * subfolder becomes its own topic; a file without an entry uses the
+     * active topic as before. */
     const queueFiles = async (
         paths: string[],
         destinationFolderId: number | null = activeFolderId,
         actionOwnerId: string | undefined = ownerId,
+        topicPathByPath?: ReadonlyMap<string, string>,
     ): Promise<number> => {
         if (!paths || paths.length === 0) return 0;
         if (!isCurrent() || !actionOwnerId || ownerRef.current !== actionOwnerId) throw new Error("ACCOUNT_CHANGED");
@@ -595,6 +600,36 @@ export function useFileUpload(
             try {
                 effectiveTopicId = topic.topicId ?? await invoke<number>('cmd_resolve_topic_for_path', { path: topic.path, ownerId: actionOwnerId });
                 effectiveFolderId = topic.containerId;
+            } catch (error) {
+                toast.error(userFacingError(error, t));
+                return 0;
+            }
+        }
+        // Per-file topic overrides (folder upload): resolve each distinct
+        // subfolder topic once, so every subfolder lands in its own topic.
+        // The container must already exist; this never creates the forum
+        // supergroup on its own (the user creates it via Create Group).
+        const topicTargetByPath = new Map<string, { folderId: number | null; topicId: number | null }>();
+        if (topicPathByPath && topicPathByPath.size > 0) {
+            let containerId = topic?.containerId ?? null;
+            if (containerId === null) {
+                const container = await invoke<TelegramFolder | null>('cmd_get_forum_container', { ownerId: actionOwnerId }).catch(() => null);
+                containerId = container?.id ?? null;
+            }
+            if (containerId === null) {
+                toast.error(t('common.operation_failed'));
+                return 0;
+            }
+            try {
+                const distinct = [...new Set(topicPathByPath.values())];
+                const resolved = new Map<string, number>();
+                for (const topicPath of distinct) {
+                    requireCurrent();
+                    resolved.set(topicPath, await invoke<number>('cmd_resolve_topic_for_path', { path: topicPath, ownerId: actionOwnerId }));
+                }
+                for (const [filePath, topicPath] of topicPathByPath) {
+                    topicTargetByPath.set(filePath, { folderId: containerId, topicId: resolved.get(topicPath) ?? null });
+                }
             } catch (error) {
                 toast.error(userFacingError(error, t));
                 return 0;
@@ -619,22 +654,25 @@ export function useFileUpload(
             toast.error(t('activity.category_persistence'));
             return 0;
         }
-        const newItems: QueueItem[] = preparedPaths.map((prepared, index) => ({
-            id: crypto.randomUUID(),
-            ownerId: actionOwnerId,
-            path: prepared.path,
-            androidStaged: prepared.androidStaged || undefined,
-            folderId: effectiveFolderId,
-            topicId: effectiveTopicId,
-            status: 'pending' as const,
-            protection: protection[index],
-            videoUploadMode: effectiveVideoUploadMode(
-                paths[index],
-                protection[index],
-                settings.videoUploadMode,
-            ),
-            videoFilenameCaption: settings.videoFilenameCaption,
-        }));
+        const newItems: QueueItem[] = preparedPaths.map((prepared, index) => {
+            const override = topicTargetByPath.get(paths[index]);
+            return {
+                id: crypto.randomUUID(),
+                ownerId: actionOwnerId,
+                path: prepared.path,
+                androidStaged: prepared.androidStaged || undefined,
+                folderId: override?.folderId ?? effectiveFolderId,
+                topicId: override?.topicId ?? effectiveTopicId,
+                status: 'pending' as const,
+                protection: protection[index],
+                videoUploadMode: effectiveVideoUploadMode(
+                    paths[index],
+                    protection[index],
+                    settings.videoUploadMode,
+                ),
+                videoFilenameCaption: settings.videoFilenameCaption,
+            };
+        });
         requireCurrent();
         await enqueueUploadItems(newItems);
         toast.info(t('notifications.uploads_queued', { count: paths.length }));
@@ -774,7 +812,41 @@ export function useFileUpload(
                 toast.error(userFacingError(e, t));
             }
         } else {
-            toast.info(`Folder upload without zipping is not supported. Enable "Zip folders before upload" in Settings.`);
+            // Upload the folder's files without zipping: every subfolder
+            // becomes its own topic (leaf name) under the uploaded folder's
+            // topic, created lazily as its first file arrives. Files at the
+            // folder root go to the folder's own topic. Without a forum
+            // container there are no topics, so the files upload flat to the
+            // current folder instead.
+            try {
+                const files = await invoke<LocalFolderFile[]>('cmd_list_folder_files', { folderPath });
+                if (!isCurrent()) return;
+                if (files.length === 0) {
+                    toast.info(t('operations.folder_empty'));
+                    return;
+                }
+                let hasTopicDestination = topic?.containerId != null;
+                if (!hasTopicDestination) {
+                    const container = await invoke<TelegramFolder | null>('cmd_get_forum_container', { ownerId: actionOwnerId }).catch(() => null);
+                    hasTopicDestination = container?.id != null;
+                }
+                if (!hasTopicDestination) {
+                    await queueFiles(files.map(file => file.path), destinationFolderId, actionOwnerId);
+                    return;
+                }
+                const basePath = topic ? `${topic.path}/${folderName}` : folderName;
+                const topicPathByPath = new Map<string, string>();
+                for (const file of files) {
+                    const slash = file.relative_path.lastIndexOf('/');
+                    const relativeDir = slash >= 0 ? file.relative_path.slice(0, slash) : '';
+                    topicPathByPath.set(file.path, relativeDir ? `${basePath}/${relativeDir}` : basePath);
+                }
+                await queueFiles(files.map(file => file.path), destinationFolderId, actionOwnerId, topicPathByPath);
+            } catch (e) {
+                if (!isCurrent()) return;
+                console.error('[Upload] Folder listing error:', e);
+                toast.error(userFacingError(e, t));
+            }
         }
     };
 

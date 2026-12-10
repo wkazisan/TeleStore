@@ -474,7 +474,7 @@ export function Sidebar({
 
             {showNewFolderInput && (
                 <Suspense fallback={null}>
-                    <CreateFolderDialog onClose={() => setShowNewFolderInput(false)} onCreate={onCreate} />
+                    <CreateFolderDialog onClose={() => setShowNewFolderInput(false)} onCreate={onCreate} topicAvailable={!!topicContainer} onCreateTopic={onCreateTopicFolder} />
                 </Suspense>
             )}
 

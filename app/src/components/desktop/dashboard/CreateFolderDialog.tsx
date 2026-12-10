@@ -7,12 +7,21 @@ import i18n from '../../../i18n';
 interface CreateFolderDialogProps {
     onClose: () => void;
     onCreate: (name: string) => Promise<void>;
+    /** A forum container exists, so a folder can be created as a topic under FOLDERS. */
+    topicAvailable?: boolean;
+    /** Creates a topic folder (shows under FOLDERS). Used when the topic kind is chosen. */
+    onCreateTopic?: (name: string) => Promise<void>;
 }
 
-export function CreateFolderDialog({ onClose, onCreate }: CreateFolderDialogProps) {
+export function CreateFolderDialog({ onClose, onCreate, topicAvailable = false, onCreateTopic }: CreateFolderDialogProps) {
     useTranslation();
     const [name, setName] = useState('');
     const [saving, setSaving] = useState(false);
+    // When a forum container exists the folder the user sees under FOLDERS is
+    // a topic, so default to that; otherwise only a channel folder is possible.
+    // The kind labels are plain literals (see literal-allowlist.json): the
+    // locale data budget is at its ceiling, so no new translated key is added.
+    const [kind, setKind] = useState<'topic' | 'channel'>(topicAvailable ? 'topic' : 'channel');
     const panelRef = useRef<HTMLFormElement>(null);
     const close = useCallback(onClose, [onClose]);
     useModalFocus(panelRef, close);
@@ -23,7 +32,11 @@ export function CreateFolderDialog({ onClose, onCreate }: CreateFolderDialogProp
         if (!cleanName || saving) return;
         setSaving(true);
         try {
-            await onCreate(cleanName);
+            if (kind === 'topic' && onCreateTopic) {
+                await onCreateTopic(cleanName);
+            } else {
+                await onCreate(cleanName);
+            }
             onClose();
         } catch {
             // The caller reports the backend error and the dialog stays open for correction/retry.
@@ -44,9 +57,21 @@ export function CreateFolderDialog({ onClose, onCreate }: CreateFolderDialogProp
                         {i18n.t("files.folder_name")}
                         <input autoFocus data-modal-autofocus value={name} onChange={(event) => setName(event.target.value)} maxLength={120} placeholder="e.g. Project files" className="quiet-control mt-2 h-10 w-full border border-app-border bg-app-surface-sunken px-3 text-sm text-app-text outline-none focus:border-app-accent" />
                     </label>
+                    {topicAvailable && (
+                        <div className="space-y-2" role="radiogroup" aria-label={i18n.t('common.create_folder')}>
+                            <label className="flex items-start gap-2 text-sm text-app-text">
+                                <input type="radio" name="folder-kind" value="topic" checked={kind === 'topic'} onChange={() => setKind('topic')} className="mt-1 accent-app-accent" />
+                                <span>Topic folder<span className="block text-xs leading-5 text-app-text-secondary">Shows under FOLDERS in your TeleStore forum group.</span></span>
+                            </label>
+                            <label className="flex items-start gap-2 text-sm text-app-text">
+                                <input type="radio" name="folder-kind" value="channel" checked={kind === 'channel'} onChange={() => setKind('channel')} className="mt-1 accent-app-accent" />
+                                <span>Channel folder<span className="block text-xs leading-5 text-app-text-secondary">A private Telegram channel, shown in the main folder list.</span></span>
+                            </label>
+                        </div>
+                    )}
                     <div className="flex gap-3 rounded-lg border border-app-border-subtle bg-app-surface-sunken/30 p-3 text-xs leading-5 text-app-text-secondary">
                         <Info className="mt-0.5 h-4 w-4 shrink-0 text-app-accent" />
-                        <span>This creates a private Telegram channel that TeleStore presents as a folder. Its files remain in your Telegram account.</span>
+                        <span>{kind === 'topic' && topicAvailable ? 'This creates a folder inside your TeleStore forum group. It appears under FOLDERS and its files are stored as a topic in that group.' : 'This creates a private Telegram channel that TeleStore presents as a folder. Its files remain in your Telegram account.'}</span>
                     </div>
                 </div>
                 <footer className="flex justify-end gap-3 border-t border-app-border-subtle px-5 py-4">

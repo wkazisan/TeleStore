@@ -44,6 +44,13 @@ export interface DroppedPathValidation {
   rejected: DroppedPathRejection[];
 }
 
+/** One file inside a local folder, as returned by cmd_list_folder_files. */
+export interface LocalFolderFile {
+  path: string;
+  /** Path inside the folder, with forward slashes (e.g. "Docs/report.pdf"). */
+  relative_path: string;
+}
+
 export interface DropUploadResult {
   queued: number;
   rejected: DroppedPathRejection[];

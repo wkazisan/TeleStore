@@ -2519,6 +2519,61 @@ pub async fn cmd_validate_dropped_paths(paths: Vec<String>) -> DroppedPathValida
     validate_dropped_paths(paths).await
 }
 
+/// One file inside a local folder, with its path relative to that folder
+/// (forward slashes). Used by folder upload so each subfolder can become its
+/// own topic instead of flattening the whole folder into one topic.
+#[derive(serde::Serialize)]
+pub struct LocalFolderFile {
+    path: String,
+    relative_path: String,
+}
+
+/// Recursively list the files inside a local folder (for folder upload).
+/// Directories are expanded, not returned; unreadable entries are skipped so
+/// one bad file does not block the whole folder. Returns at most 100,000
+/// files, matching the folder-zip cap.
+#[tauri::command]
+pub async fn cmd_list_folder_files(folder_path: String) -> Result<Vec<LocalFolderFile>, String> {
+    let root = std::path::PathBuf::from(&folder_path);
+    tokio::task::spawn_blocking(move || {
+        if !root.is_dir() {
+            return Err("The selected folder could not be read".to_string());
+        }
+        let mut files = Vec::new();
+        for entry in walkdir::WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+        {
+            if files.len() >= 100_000 {
+                break;
+            }
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(&root) else {
+                continue;
+            };
+            let relative_path = relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if relative_path.is_empty() {
+                continue;
+            }
+            files.push(LocalFolderFile {
+                path: path.to_string_lossy().into_owned(),
+                relative_path,
+            });
+        }
+        Ok(files)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Telegram's regular-account media caption limit is 1024 characters.
 /// Keep Unicode scalars intact and count UTF-16 units conservatively, without
 /// applying Markdown/HTML parsing to literal filenames. Encrypted uploads never
@@ -5502,6 +5557,36 @@ pub async fn cmd_scan_folders(
     })
     .await?;
     crate::commands::search::verified_catalog(&catalog_account, &enriched)?;
+    // A newly discovered [TD] channel has never been opened, so its inventory
+    // is not cached yet: its existing files would not appear in Large /
+    // Duplicates / Old (or search) until the user opens it once. Kick off a
+    // background inventory build for each new channel so its contents get
+    // indexed without waiting for that first open.
+    {
+        // `account` was moved into the enrichment closure above; reuse the
+        // pre-move clone.
+        let refresh_account = catalog_account.clone();
+        let refresh_state = state.inner().clone();
+        let new_ids: Vec<i64> = enriched
+            .iter()
+            .map(|folder| folder.id)
+            .filter(|id| !known_folder_ids.contains(id))
+            .collect();
+        if !new_ids.is_empty() {
+            tauri::async_runtime::spawn(async move {
+                for folder_id in new_ids {
+                    let _ = crate::file_inventory::messages_refresh(
+                        &refresh_account,
+                        &refresh_state,
+                        Some(folder_id),
+                        None,
+                        false,
+                    )
+                    .await;
+                }
+            });
+        }
+    }
     Ok(enriched)
 }
 

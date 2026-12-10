@@ -8,11 +8,16 @@ export function SyncStatusBadge({ collapsed = false }: { collapsed?: boolean }) 
   const value = status.data;
   const waiting = value?.pairs.some(pair => pair.phase === 'waiting');
   const waitingForTelegram = value?.pairs.some(pair => pair.phase === 'waiting' && pair.waitReason === 'telegram');
-  const state = !value?.enabled || value.activePairs === 0 ? 'disabled'
-    : value.conflicts > 0 || value.lastError ? 'warning'
-      : value.running ? 'syncing' : waiting ? 'waiting' : 'synced';
+  const state = !value?.enabled ? 'disabled'
+    : value.activePairs === 0 ? 'idle'
+      : value.conflicts > 0 || value.lastError ? 'warning'
+        : value.running ? 'syncing' : waiting ? 'waiting' : 'synced';
   const details = {
     disabled: { label: t('sync.status.disabled'), icon: CloudOff, className: 'text-app-text-tertiary' },
+    // Folder Sync is on but no mapping is active yet (a mapping saved while
+    // the switch was off, or none added): point at adding one instead of
+    // reporting the whole feature as disabled.
+    idle: { label: t('settings.sync.add_folder'), icon: CloudOff, className: 'text-app-text-secondary' },
     warning: { label: t('sync.status.conflicts'), icon: AlertTriangle, className: 'text-app-warning' },
     syncing: { label: t('sync.status.syncing'), icon: RefreshCw, className: 'text-app-accent' },
     waiting: { label: t(waitingForTelegram ? 'syncPreview.waiting_telegram' : 'syncPreview.waiting'), icon: Clock3, className: 'text-app-text-secondary' },

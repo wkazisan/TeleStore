@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, FileWarning, Hash, MessagesSquare, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import type { ActiveTopic, TelegramFolder, TopicFolder } from '../../../types';
 
 interface TopicsSidebarSectionProps {
@@ -56,7 +57,13 @@ export default function TopicsSidebarSection({
 
     const handleCreateTopicFolder = async () => {
         const name = newTopicName.trim();
-        if (!name || !onCreateTopicFolder) return;
+        if (!name) return;
+        // Never swallow a missing handler: the create input must not look
+        // alive and then do nothing.
+        if (!onCreateTopicFolder) {
+            toast.error(t('common.operation_failed'));
+            return;
+        }
         const path = newTopicParent ? `${newTopicParent}/${name}` : name;
         await onCreateTopicFolder(path);
         setNewTopicParent(null);
@@ -102,7 +109,16 @@ export default function TopicsSidebarSection({
                     {t('common.create_group')}
                 </button>
             ) : topicFolders && topicFolders.length === 0 ? (
-                <p className="px-2.5 py-1 text-ui text-app-text-tertiary">{t('operations.folder_empty')}</p>
+                <button
+                    type="button"
+                    onClick={() => { setNewTopicParent(''); setNewTopicName(''); }}
+                    className="quiet-control flex h-8 w-full items-center gap-2 px-2.5 text-ui text-app-text-tertiary hover:text-app-text"
+                    title={t('common.create_folder')}
+                    aria-label={t('common.create_folder')}
+                >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    {t('operations.folder_empty')}
+                </button>
             ) : (topicFolders ?? []).map(folder => {
                 const depth = folder.path.split('/').length - 1;
                 const isActive = activeTopic?.path === folder.path;

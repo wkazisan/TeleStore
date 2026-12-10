@@ -25,7 +25,7 @@ export function SyncSettingsPanel() {
   const [propagateDeletions, setPropagateDeletions] = useState(false);
   const [pauseOnConflicts, setPauseOnConflicts] = useState(true);
   const [adoptMatchingFiles, setAdoptMatchingFiles] = useState(false);
-  const [activateAfterSave, setActivateAfterSave] = useState(false);
+  const [activateOverride, setActivateOverride] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [preview, setPreview] = useState<SyncPreview | null>(null);
@@ -34,6 +34,12 @@ export function SyncSettingsPanel() {
   const currentOwner = useRef(ownerId); currentOwner.current = ownerId;
   const formRef = useRef<HTMLDivElement>(null);
   const enabled = settings.data?.enabled ?? false;
+  // A fresh mapping follows the global switch: when Folder Sync is on, the
+  // mapping starts active so the sidebar shows it running and the first scan
+  // runs; when it is off, the mapping is saved paused. The checkbox below
+  // overrides this per mapping, and editing an existing mapping shows its
+  // stored choice.
+  const activateAfterSave = activateOverride ?? enabled;
   const fastScan = settings.data?.scanner === 'incremental';
   const editingPair = (pairs.data ?? []).find(pair => pair.id === editingId);
   const selectedFolder = useMemo(() => folders.find(folder => folder.id === channelId), [channelId, folders]);
@@ -56,7 +62,7 @@ export function SyncSettingsPanel() {
     previewSequence.current += 1;
     setEditingId(null); setSelectedPath(null); setChannelId('');
     setDirection('upload_only'); setIgnoreText(DEFAULT_IGNORES);
-    setPropagateDeletions(false); setPauseOnConflicts(true); setAdoptMatchingFiles(false); setActivateAfterSave(false);
+    setPropagateDeletions(false); setPauseOnConflicts(true); setAdoptMatchingFiles(false); setActivateOverride(null);
     setPreview(null); setPreviewError(null); setPreviewBusy(false);
   };
   useEffect(() => { resetDraft(); setBusy(false); }, [ownerId]);
@@ -66,7 +72,7 @@ export function SyncSettingsPanel() {
     setPropagateDeletions(pair.preferences?.propagateDeletions ?? false);
     setPauseOnConflicts(pair.preferences?.pauseOnConflicts ?? true);
     setAdoptMatchingFiles(pair.preferences?.adoptMatchingFiles ?? false);
-    setActivateAfterSave(Boolean(pair.accountOwner && pair.isActive));
+    setActivateOverride(Boolean(pair.accountOwner && pair.isActive));
     formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   };
   const chooseFolder = async () => {
@@ -174,6 +180,10 @@ export function SyncSettingsPanel() {
         </select>
       </div>
       {folders.length === 0 && editingId === null && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{t('settings.sync.no_channels')}</p>}
+      {editingId === null && (!selectedPath || channelId === '') && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{[
+        ...(!selectedPath ? [t('settings.sync.select_folder')] : []),
+        ...(channelId === '' ? [t('settings.sync.select_channel')] : []),
+      ].join(' • ')}</p>}
       <div>
         <label htmlFor="sync-direction" className="mb-1 block text-xs font-medium text-app-text">{t('syncPreview.mode')}</label>
         <select id="sync-direction" value={direction} disabled={busy} onChange={event => { setDirection(event.target.value as SyncDirection); setPropagateDeletions(false); }} className="app-select quiet-control w-full border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text"><option value="upload_only">{t('syncPreview.backup_mode')}</option><option value="download_only">{t('syncPreview.download_mode')}</option><option value="bidirectional">{t('syncPreview.two_way_mode')}</option></select>
@@ -199,7 +209,7 @@ export function SyncSettingsPanel() {
       <button type="button" disabled={!selectedPath || channelId === '' || busy || previewBusy} onClick={() => void runPreview()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{previewBusy ? t('syncPreview.preview_loading') : t('syncPreview.preview_button')}</button>
       {previewError && <p role="alert" className="rounded-md border border-app-danger/30 p-3 text-xs leading-5 text-app-danger">{previewError}</p>}
       {preview && <SyncPlanPreview preview={preview} />}
-      <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" checked={activateAfterSave} disabled={busy} onChange={event => setActivateAfterSave(event.target.checked)} className="mt-1 accent-app-accent" />{t('syncPreview.start_after_save')}</label>
+      <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" checked={activateAfterSave} disabled={busy} onChange={event => setActivateOverride(event.target.checked)} className="mt-1 accent-app-accent" />{t('syncPreview.start_after_save')}</label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={!preview || busy || previewBusy} onClick={() => void savePair()} className="quiet-control flex items-center justify-center gap-2 bg-app-accent px-3 py-2 text-xs font-medium text-white disabled:opacity-40">{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{activateAfterSave ? t('syncPreview.save_active') : t('syncPreview.save_paused')}</button>
         {!preview && <p className="text-xs text-app-text-tertiary">{t('syncPreview.preview_required')}</p>}

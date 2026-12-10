@@ -50,3 +50,29 @@ test('Folder Sync settings offer fast scanning and adopting files that are alrea
   await page.getByRole('button', { name: 'Edit' }).click();
   await expect(adopt).toBeChecked();
 });
+
+// When Folder Sync is on, a mapping saved from a fresh draft starts active:
+// the sidebar then shows sync running instead of "Folder Sync disabled",
+// and the first scan runs. (With the switch off, a fresh draft still saves
+// paused, as the test above covers.)
+test('Folder Sync on saves a new mapping active instead of paused', async ({ page }) => {
+  await desktopFixture(page, {
+    syncStatus: { enabled: true, running: false, activePairs: 0, pendingOps: 0, conflicts: 0, lastError: null, pairs: [] },
+  });
+  await page.goto('/');
+  await openSettings(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Folder Sync', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Select a local folder' }).click();
+  await page.getByLabel('Select Telegram channel').selectOption({ label: 'Photos' });
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await expect.poll(async () => (await nativeCalls(page, 'cmd_preview_sync_pair')).length).toBe(1);
+  // The mapping starts active, so the save button says so and the saved
+  // pair is active.
+  const save = page.getByRole('button', { name: 'Save and activate' });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText('Folder mapping saved')).toBeVisible();
+  const saved = (await nativeCalls(page, 'cmd_add_sync_pair'))[0].args;
+  expect(saved).toMatchObject({ localPath: '/synthetic/Library', channelId: 9, previewToken: 'fixture-review-token', isActive: true });
+});

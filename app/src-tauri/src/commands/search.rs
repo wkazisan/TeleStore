@@ -232,8 +232,13 @@ impl Source for LiveSource {
                         Err(error) => return Err(error),
                     };
                 if !listing.cached {
+                    // A folder whose inventory was never opened has no cached
+                    // rows yet (for example a [TD] channel just added via
+                    // Sync). Skip it and keep the rest instead of aborting
+                    // the whole snapshot, so Large / Duplicates / Old still
+                    // list every folder that was already indexed.
                     complete = false;
-                    break;
+                    continue;
                 }
                 complete &= listing.complete;
                 let mut reader = InventoryMetadataReader::new(account, &client, folder, key);

@@ -12,6 +12,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -214,6 +215,120 @@ fn display_name(relative_path: &str) -> String {
         .to_string()
 }
 
+/// Resolves the destination topic for a sync upload so each subfolder of a
+/// mapped folder becomes its own topic (leaf name) under the pair's base
+/// topic, created lazily when its first file arrives. The base path and the
+/// topics resolved so far are cached for the run, so a sync with many files
+/// does not re-read the topics index per file. A pair without a topic (a
+/// plain [TD] channel mapping) keeps the old single-destination behaviour.
+struct TopicResolver {
+    /// Base topic path of the pair's topic, once looked up. `None` means
+    /// not looked up yet; `Some(None)` means the pair has no topic, or the
+    /// base topic is not in the index.
+    base_path: Option<Option<String>>,
+    /// Relative directory inside the mapped folder ("", "Docs", "Docs/2024")
+    /// -> topic id already resolved for it.
+    resolved: HashMap<String, i32>,
+}
+
+impl TopicResolver {
+    fn new() -> Self {
+        Self {
+            base_path: None,
+            resolved: HashMap::new(),
+        }
+    }
+
+    /// Destination topic for `relative_path` (the file's path inside the
+    /// mapped folder, forward slashes). Files at the mapped root use the
+    /// pair's topic; files in a subfolder use that subfolder's topic.
+    /// Returns `None` for a pair that does not target a topic.
+    async fn topic_for(
+        &mut self,
+        app: &tauri::AppHandle,
+        pair: &SyncPair,
+        relative_path: &str,
+        account: &crate::workspace::AccountGuard,
+    ) -> Result<Option<i32>, String> {
+        let Some(base_topic_id) = pair.topic_id else {
+            return Ok(None);
+        };
+        let relative_dir = relative_path
+            .rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .unwrap_or("");
+        if relative_dir.is_empty() {
+            return Ok(Some(base_topic_id));
+        }
+        if let Some(topic_id) = self.resolved.get(relative_dir) {
+            return Ok(Some(*topic_id));
+        }
+        let telegram = app.state::<TelegramState>();
+        let client = telegram
+            .client
+            .lock()
+            .await
+            .clone()
+            .ok_or("Telegram is offline; cannot resolve the folder topic")?;
+        account.validate_client(&client).await?;
+        let peer =
+            commands::utils::resolve_peer(&client, Some(pair.channel_id), &telegram.peer_cache)
+                .await?;
+        let base_path = match &self.base_path {
+            Some(base) => base.clone(),
+            None => {
+                let base = resolve_base_topic_path(
+                    &client,
+                    &peer,
+                    account,
+                    pair.channel_id,
+                    base_topic_id,
+                )
+                .await?;
+                self.base_path = Some(base.clone());
+                base
+            }
+        };
+        let target_path = match base_path.as_deref().filter(|base| !base.is_empty()) {
+            Some(base) => format!("{base}/{relative_dir}"),
+            None => relative_dir.to_string(),
+        };
+        let topic_id = crate::forum_topics::resolve_topic_for_path(
+            &client,
+            &peer,
+            account,
+            pair.channel_id,
+            &target_path,
+        )
+        .await?;
+        self.resolved.insert(relative_dir.to_string(), topic_id);
+        Ok(Some(topic_id))
+    }
+}
+
+/// Full path of the pair's base topic in the topics index, e.g. "Backup".
+/// `None` when the base topic is not in the index (deleted, or the pair was
+/// created before topics existed): the caller then falls back to resolving
+/// the subfolder at the container root, so files still land in a topic.
+async fn resolve_base_topic_path(
+    client: &grammers_client::Client,
+    peer: &grammers_client::types::Peer,
+    account: &crate::workspace::AccountGuard,
+    container_id: i64,
+    base_topic_id: i32,
+) -> Result<Option<String>, String> {
+    let Some((index, _)) =
+        crate::forum_topics::read_topics_index(client, peer, account, container_id).await?
+    else {
+        return Ok(None);
+    };
+    let node = index
+        .nodes
+        .iter()
+        .find(|node| node.topic_id == Some(base_topic_id));
+    Ok(node.and_then(|node| index.node_path(&node.id)))
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn transfer_queue(app: &tauri::AppHandle) -> Option<Arc<crate::transfer_engine::TransferEngine>> {
     app.try_state::<Arc<crate::transfer_engine::TransferEngine>>()
@@ -227,6 +342,9 @@ async fn upload(
     relative_path: &str,
     settings: &SyncSettings,
     account: &crate::workspace::AccountGuard,
+    // Destination topic for this file, already resolved per subfolder by
+    // TopicResolver (`None` for a pair that does not target a topic).
+    topic_id: Option<i32>,
 ) -> Result<UploadedFile, String> {
     let protection_mode = upload_protection_mode(app, settings)?;
     let protected = protection_mode.is_some();
@@ -256,7 +374,7 @@ async fn upload(
                     path: Some(path),
                     url: None,
                     folder_id: Some(pair.channel_id),
-                    topic_id: pair.topic_id,
+                    topic_id,
                     message_id: None,
                     filename: display_name(relative_path),
                     save_path: None,
@@ -289,7 +407,7 @@ async fn upload(
         commands::fs::upload_local_file(
             path.clone(),
             Some(pair.channel_id),
-            pair.topic_id,
+            topic_id,
             Some(transfer_id.clone()),
             protection_mode.clone(),
             None,
@@ -655,6 +773,9 @@ pub async fn execute(
         .ok()
         .flatten()
         .is_some();
+    // One resolver for the whole run: each subfolder of the mapped folder
+    // becomes its own topic under the pair's base topic.
+    let mut topic_resolver = TopicResolver::new();
     let mut results = Vec::with_capacity(operations.len());
     for operation in operations {
         let path = operation.path().to_string();
@@ -695,70 +816,87 @@ pub async fn execute(
                                     ) {
                                         Err(error) => Err(error),
                                         Ok(()) => {
-                                            match upload(
-                                                app,
-                                                pair,
-                                                &local_path,
-                                                &path,
-                                                settings,
-                                                account,
-                                            )
-                                            .await
+                                            // Resolve the destination topic
+                                            // for this file's subfolder
+                                            // (each subfolder is its own
+                                            // topic); a failure here fails
+                                            // this file, not the whole run.
+                                            match topic_resolver
+                                                .topic_for(app, pair, &path, account)
+                                                .await
                                             {
-                                                Ok(UploadedFile {
-                                                    message_id,
-                                                    protected,
-                                                }) => {
-                                                    let verify_path = local_path.clone();
-                                                    let current_hash =
-                                                        tokio::task::spawn_blocking(move || {
-                                                            super::hash_file(&verify_path)
-                                                        })
-                                                        .await
-                                                        .map_err(|error| error.to_string())
-                                                        .and_then(|result| result);
-                                                    match current_hash {
-                                                        Err(error) => Err(error),
-                                                        Ok(current_hash)
-                                                            if current_hash != local.hash =>
-                                                        {
-                                                            let _ = delete_remote(
-                                                                app,
-                                                                pair.channel_id,
-                                                                message_id,
-                                                                account,
-                                                            )
-                                                            .await;
-                                                            Err("Local file changed during upload; uploaded attempt was discarded and will be retried".to_string())
-                                                        }
-                                                        Ok(_) => match account.validate() {
-                                                            Err(error) => Err(error),
-                                                            Ok(()) => {
-                                                                uploaded_message_id =
-                                                                    Some(message_id);
-                                                                // Recorded now, not after
-                                                                // the whole batch: if the
-                                                                // engine stops before then,
-                                                                // the next cycle still
-                                                                // knows this message is
-                                                                // this file.
-                                                                if let Err(error) =
-                                                                    super::journal_upload(
-                                                                        db, pair.id, &path, &local,
-                                                                        message_id,
-                                                                    )
-                                                                    .await
+                                                Err(error) => Err(error),
+                                                Ok(topic_id) => {
+                                                    match upload(
+                                                        app,
+                                                        pair,
+                                                        &local_path,
+                                                        &path,
+                                                        settings,
+                                                        account,
+                                                        topic_id,
+                                                    )
+                                                    .await
+                                                    {
+                                                        Ok(UploadedFile {
+                                                            message_id,
+                                                            protected,
+                                                        }) => {
+                                                            let verify_path = local_path.clone();
+                                                            let current_hash =
+                                                                tokio::task::spawn_blocking(
+                                                                    move || {
+                                                                        super::hash_file(
+                                                                            &verify_path,
+                                                                        )
+                                                                    },
+                                                                )
+                                                                .await
+                                                                .map_err(|error| error.to_string())
+                                                                .and_then(|result| result);
+                                                            match current_hash {
+                                                                Err(error) => Err(error),
+                                                                Ok(current_hash)
+                                                                    if current_hash
+                                                                        != local.hash =>
                                                                 {
-                                                                    log::warn!("Folder sync could not journal an upload yet: {error}");
+                                                                    let _ = delete_remote(
+                                                                        app,
+                                                                        pair.channel_id,
+                                                                        message_id,
+                                                                        account,
+                                                                    )
+                                                                    .await;
+                                                                    Err("Local file changed during upload; uploaded attempt was discarded and will be retried".to_string())
                                                                 }
-                                                                // A protected file keeps its
-                                                                // envelope marker as caption:
-                                                                // writing the path there would
-                                                                // expose it and is refused for
-                                                                // envelopes. Its path is mapped
-                                                                // by the journaled message id.
-                                                                if !protected {
-                                                                    crate::workspace::with_operation_account(account, commands::fs::cmd_rename_file(
+                                                                Ok(_) => match account.validate() {
+                                                                    Err(error) => Err(error),
+                                                                    Ok(()) => {
+                                                                        uploaded_message_id =
+                                                                            Some(message_id);
+                                                                        // Recorded now, not after
+                                                                        // the whole batch: if the
+                                                                        // engine stops before then,
+                                                                        // the next cycle still
+                                                                        // knows this message is
+                                                                        // this file.
+                                                                        if let Err(error) =
+                                                                            super::journal_upload(
+                                                                                db, pair.id, &path,
+                                                                                &local, message_id,
+                                                                            )
+                                                                            .await
+                                                                        {
+                                                                            log::warn!("Folder sync could not journal an upload yet: {error}");
+                                                                        }
+                                                                        // A protected file keeps its
+                                                                        // envelope marker as caption:
+                                                                        // writing the path there would
+                                                                        // expose it and is refused for
+                                                                        // envelopes. Its path is mapped
+                                                                        // by the journaled message id.
+                                                                        if !protected {
+                                                                            crate::workspace::with_operation_account(account, commands::fs::cmd_rename_file(
                                                         message_id,
                                                         Some(pair.channel_id),
                                                         path.clone(),
@@ -767,14 +905,16 @@ pub async fn execute(
                                                         app.clone(),
                                                         Some(account.owner.to_string()),
                                                     )).await.map(|_| ())
-                                                                } else {
-                                                                    Ok(())
-                                                                }
+                                                                        } else {
+                                                                            Ok(())
+                                                                        }
+                                                                    }
+                                                                },
                                                             }
-                                                        },
+                                                        }
+                                                        Err(error) => Err(error),
                                                     }
                                                 }
-                                                Err(error) => Err(error),
                                             }
                                         }
                                     },

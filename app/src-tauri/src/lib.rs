@@ -1461,6 +1461,7 @@ pub fn run() {
             commands::cmd_stage_android_upload,
             commands::cmd_delete_android_staged_upload,
             commands::cmd_validate_dropped_paths,
+            commands::cmd_list_folder_files,
             commands::initiate_upload,
             commands::cmd_upload_from_url,
             cmd_open_file_externally,

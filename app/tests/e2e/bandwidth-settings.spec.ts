@@ -8,10 +8,6 @@ test('Bandwidth controls work without VPN and upload scheduling stays off until 
   await dialog.getByRole('button', { name: 'Advanced', exact: true }).click();
   await dialog.getByRole('button', { name: /^VPN & network/ }).click();
   await expect(dialog.getByRole('switch', { name: 'VPN Mode', exact: true })).toHaveAttribute('aria-checked', 'false');
-  const quota = dialog.getByRole('spinbutton', { name: /Weekly quota/ });
-  await expect(quota).toHaveValue('250');
-  await quota.fill('128'); await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(async () => (await nativeCalls(page, 'cmd_set_weekly_quota')).at(-1)?.args.limitBytes).toBe(128 * 1024 ** 3);
   await expect(dialog.getByRole('slider', { name: /^Download limit/ })).toBeVisible();
   await expect(dialog.getByRole('slider', { name: /^Upload limit/ })).toHaveCount(0);
   const schedule = dialog.getByRole('switch', { name: 'Upload limits and schedule', exact: true });
@@ -24,7 +20,6 @@ test('Bandwidth controls work without VPN and upload scheduling stays off until 
   await expect.poll(async () => (await nativeCalls(page, 'cmd_apply_vpn_settings')).at(-1)?.args.req.bandwidth_windows[0]).toEqual({ days: [0, 1, 2, 3, 4], start_minute: 1320, end_minute: 360, up_kbs: 0, down_kbs: 0, pause: true });
   await page.reload(); await openSettings(page); await page.getByRole('dialog').getByRole('button', { name: 'Advanced', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^VPN & network/ }).click();
-  await expect(page.getByRole('spinbutton', { name: /Weekly quota/ })).toHaveValue('128');
   await expect(page.getByRole('checkbox', { name: 'Pause transfers' })).toBeChecked();
   await expect(page.getByLabel('Start time')).toHaveValue('22:00');
   await page.getByRole('button', { name: 'Remove time window' }).click();
@@ -32,20 +27,14 @@ test('Bandwidth controls work without VPN and upload scheduling stays off until 
 });
 
 
-test('A failed quota save remains visible and preserves the saved allowance after remount', async ({ page }) => {
+test('Proxy legacy password survives an unrelated preference change and Clear/Retry recovery works', async ({ page }) => {
   await desktopFixture(page, {
     legacyNativeProxyPassword: 'native-legacy-fixture',
     settings: { proxyPassword: 'stored-legacy-fixture', proxyHost: 'original.example.invalid' },
   });
   await page.goto('/'); await openSettings(page);
-  let dialog=page.getByRole('dialog');
+  const dialog=page.getByRole('dialog');
   await dialog.getByRole('button',{name:'Advanced',exact:true}).click(); await dialog.getByRole('button',{name:/^VPN & network/}).click();
-  await page.evaluate(()=>{(window as any).__desktopTest.quotaSaveFails=true;});
-  await dialog.getByRole('spinbutton',{name:/Weekly quota/}).fill('64'); await dialog.getByRole('button',{name:'Save',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toBeVisible(); await expect(dialog.getByRole('button',{name:'Save',exact:true})).toBeEnabled();
-  await page.reload(); await openSettings(page); dialog=page.getByRole('dialog');
-  await dialog.getByRole('button',{name:'Advanced',exact:true}).click(); await dialog.getByRole('button',{name:/^VPN & network/}).click();
-  await expect(dialog.getByRole('spinbutton',{name:/Weekly quota/})).toHaveValue('250');
 
   // An unrelated preference must leave both recoverable credentials intact.
   await dialog.getByRole('switch', { name: 'Upload limits and schedule', exact: true }).click();

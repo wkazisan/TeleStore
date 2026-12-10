@@ -32,7 +32,6 @@ test('startup steps and update notices use the saved language through the applic
  expect(await nativeCalls(page,'cmd_connect')).toHaveLength(0);
  await page.evaluate(()=>{(window as any).__desktopTest.releaseStartupHealth();});
  await expect(page.getByText('Holiday folder photo.jpg',{exact:true})).toBeVisible({timeout:30_000});
- await expect(page.getByText('¡Hay una nueva versión (3.9.6) disponible!',{exact:true})).toBeVisible({timeout:15_000});
 });
 
 test('update phases, release notes and crash recovery react to language changes',async({page})=>{

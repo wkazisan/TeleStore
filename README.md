@@ -6,6 +6,8 @@
 
 ### Your Telegram account, as your own cloud drive
 
+[Download TeleStore for Windows](https://github.com/wkazisan/TeleStore/releases/latest)
+
 [Download for Windows](https://github.com/wkazisan/TeleStore/releases/download/dev-4.2.1-telestore-1/TeleStore_4.2.1_x64-setup.exe)
 
 </div>
@@ -30,6 +32,6 @@
 
 ## About
 
-TeleStore is a personal fork of Telegram-Drive by caamer20 — renamed, and changed for private use. The original project is not open source, so this fork credits the original author and does not relicense the original code. Built with Muse AI.
+TeleStore is a personal fork of Telegram-Drive by caamer20 — renamed, and changed for private use. The original project has no open-source licence, so this fork credits the original author and does not relicense the original code — built with Muse AI.
 
 TeleStore is not affiliated with Telegram FZ-LLC.

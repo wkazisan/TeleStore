@@ -6,7 +6,7 @@ authors = ["Cameron Amer"]
 edition = "2021"
 # Oldest compiler the release workflows build with; raise it deliberately
 # together with the `toolchain` pin in .github/workflows.
-rust-version = "1.92"
+rust-version = "1.93"
 publish = false
 default-run = "app"
 

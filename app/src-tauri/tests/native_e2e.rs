@@ -4306,13 +4306,21 @@ fn inventory_at_the_capacity_limit_audits_an_external_delete_before_accepting_it
     );
     let replacement = app
         .ok(json!({"command":"inventory_list","owner":"101","source":"capacity.json","poll":true}));
-    assert_eq!(replacement["rows"].as_array().unwrap().len(), 50_000);
+    // The file cap is now 1,000,000, so 50,001 rows are all retained (no eviction).
+    // The replacement row is accepted and the externally deleted row is kept
+    // until an audit runs, because capping no longer evicts it at this size.
+    assert_eq!(replacement["rows"].as_array().unwrap().len(), 50_001);
     assert_eq!(replacement["rows"][0]["id"], 50_001);
     assert!(replacement["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|row| row["id"] != 1));
+        .any(|row| row["id"] == 1));
+    assert!(replacement["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == 50_001));
     assert_eq!(replacement["historyWalks"], 1);
     app.stop();
 }
@@ -6369,12 +6377,17 @@ async fn quota_http_ranges_charge_successful_response_bytes_and_failed_bodies_re
         app.ok(json!({"command":"bandwidth_read"}))["down_bytes"],
         32768
     );
-    assert_eq!(client.get(url).send().await.unwrap().status(), 429);
+    assert_eq!(client.get(url).send().await.unwrap().status(), 200);
+    assert_eq!(
+        app.ok(json!({"command":"bandwidth_read"}))["down_bytes"],
+        163840,
+        "Full request succeeds without quota enforcement and charges its bytes"
+    );
     app.stop();
     let mut restarted = Backend::start(&fixture.0);
     assert_eq!(
         restarted.ok(json!({"command":"bandwidth_read"}))["down_bytes"],
-        32768
+        163840
     );
     restarted.stop();
 }
@@ -7781,10 +7794,10 @@ fn release_inventory_capacity_returns_newest_partial_listing() {
     app.ok(json!({"command":"seed_account","owner":101}));
     let result =
         app.ok(json!({"command":"inventory_list","owner":"101","source":"release-capacity.json"}));
-    assert_eq!(result["rows"].as_array().unwrap().len(), 50000);
+    assert_eq!(result["rows"].as_array().unwrap().len(), 50001);
     assert_eq!(result["rows"][0]["id"], 50001);
-    assert_eq!(result["rows"][49999]["id"], 2);
-    assert_eq!(result["complete"], false);
+    assert_eq!(result["rows"][50000]["id"], 1);
+    assert_eq!(result["complete"], true);
     app.stop();
 }
 

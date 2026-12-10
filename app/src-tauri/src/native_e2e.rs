@@ -5610,7 +5610,7 @@ impl Driver {
                 let bytes = tokio::fs::read(&source).await.map_err(error)?;
                 let mut parts = Vec::new();
                 for (i, digest) in digests.parts.iter().enumerate() {
-                    let start = i as usize * part_size as usize;
+                    let start = i * part_size as usize;
                     let end = start + digest.size as usize;
                     let part_name = crate::split_manifest::part_document_name(&upload_id, i as u32);
                     tokio::fs::write(child(&self.root, &part_name)?, &bytes[start..end])

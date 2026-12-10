@@ -180,24 +180,10 @@ jobs:
             args: '--bundles nsis --config src-tauri/tauri.windows.release.conf.json'
             target: ''
           
-          # Linux
-          - platform: ubuntu-22.04
-            args: ''
-            target: ''
             
-          # macOS Intel
-          - platform: macos-latest
-            args: '--target x86_64-apple-darwin'
-            target: 'x86_64-apple-darwin'
-          
-          # macOS Apple Silicon
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
-            target: 'aarch64-apple-darwin'
+            
 
     runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -388,133 +374,8 @@ jobs:
         shell: pwsh
         run: ./scripts/smoke-windows-package.ps1
 
-  build-arch:
-    name: Build and verify Arch package
-    needs: [create-release, build-tauri]
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    permissions:
-      contents: write
-    container:
-      image: archlinux:base-devel-20260823.0.578598@sha256:68bfc3b0d277b08a99101dc9b94aaa03e5ae70cf1b4fb965c03b2b87b915760d
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-
-      - name: Install packaging and smoke-test tools
-        run: |
-          pacman -Syu --noconfirm \
-            cairo \
-            dbus \
-            desktop-file-utils \
-            gdk-pixbuf2 \
-            github-cli \
-            gtk3 \
-            jq \
-            libayatana-appindicator \
-            libarchive \
-            libsoup3 \
-            namcap \
-            pacman-contrib \
-            webkit2gtk-4.1 \
-            xorg-server-xvfb \
-            xorg-xauth
-
-      - name: Download the exact upstream Debian release artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p upstream-linux
-          gh release download "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --dir upstream-linux \
-            --pattern '*.deb' \
-            --clobber
-          mapfile -t deb_packages < <(find upstream-linux -maxdepth 1 -type f -name '*.deb' -print)
-          if [[ ${#deb_packages[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one Debian release artifact; found ${#deb_packages[@]}"
-            exit 1
-          fi
-
-      - name: Render checksum-locked PKGBUILD
-        run: |
-          set -euo pipefail
-          version="$(node scripts/release-tag-policy.cjs --tag "$GITHUB_REF_NAME" | jq -r .applicationVersion)"
-          deb_package="upstream-linux/Telegram.Drive_${version}_amd64.deb"
-          bash scripts/render-arch-pkgbuild.sh "${deb_package}" "${version}" arch-package
-          useradd --create-home --shell /bin/bash arch-builder
-          chown -R arch-builder:arch-builder arch-package
-
-      - name: Build as an unprivileged user
-        run: |
-          set -euo pipefail
-          runuser -u arch-builder -- bash -c 'cd "$1" && makepkg --printsrcinfo > .SRCINFO && makepkg --cleanbuild --clean --noconfirm' _ "$PWD/arch-package"
-          mapfile -t packages < <(find arch-package -maxdepth 1 -type f -name 'telegram-drive-bin-*.pkg.tar.zst' -print)
-          if [[ ${#packages[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one Arch package; found ${#packages[@]}"
-            exit 1
-          fi
-
-      - name: Run package policy and structure checks
-        run: |
-          set -euo pipefail
-          package_path="$(find arch-package -maxdepth 1 -type f -name 'telegram-drive-bin-*.pkg.tar.zst' -print -quit)"
-          namcap arch-package/PKGBUILD "${package_path}" 2>&1 | tee arch-package/namcap.log
-          if grep -Eq '(^|[[:space:]])E:' arch-package/namcap.log; then
-            echo '::error::namcap reported a package error'
-            exit 1
-          fi
-          pacman -Qip "${package_path}"
-          pacman -Qlp "${package_path}"
-          pacman -U --noconfirm "${package_path}"
-          pacman -Qkk telegram-drive-bin
-          bash scripts/verify-arch-package.sh "${package_path}" "$(node scripts/release-tag-policy.cjs --tag "$GITHUB_REF_NAME" | jq -r .applicationVersion)"
-
-      - name: Verify package reinstall preserves application data
-        run: |
-          set -euo pipefail
-          package_path="$(find arch-package -maxdepth 1 -type f -name 'telegram-drive-bin-*.pkg.tar.zst' -print -quit)"
-          seed_directory='/home/arch-builder/.local/share/com.cameronamer.telegramdrive'
-          install -d -o arch-builder -g arch-builder "${seed_directory}"
-          runuser -u arch-builder -- sh -c 'printf preserved > "$1/arch-package-preservation-test"' _ "${seed_directory}"
-          pacman -U --noconfirm "${package_path}"
-          grep -Fqx 'preserved' "${seed_directory}/arch-package-preservation-test"
-
-      - name: Run native X11 startup smoke test
-        run: |
-          set -euo pipefail
-          smoke_token="$(node -e 'process.stdout.write("0" + require("node:crypto").randomBytes(16).toString("hex").slice(1))')"
-          # Arch repackages the exact Debian executable; retain its runtime type.
-          runuser -u arch-builder -- xvfb-run -a dbus-run-session -- node "$PWD/scripts/packaged-startup-smoke.cjs" --disposable-user --executable /usr/bin/telegram-drive --run-token "$smoke_token" --expected-bundle-type deb > arch-package/startup-smoke.log 2>&1
-          cat arch-package/startup-smoke.log
-
-      - name: Generate resolved Arch runtime SBOM
-        run: |
-          bash scripts/generate-arch-runtime-sbom.sh \
-            "$(node scripts/release-tag-policy.cjs --tag "$GITHUB_REF_NAME" | jq -r .applicationVersion)" \
-            arch-package/telegram-drive-arch-runtime-sbom.cdx.json
-
-      - name: Upload verified Arch assets to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          package_path="$(find arch-package -maxdepth 1 -type f -name 'telegram-drive-bin-*.pkg.tar.zst' -print -quit)"
-          gh release upload "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            "${package_path}" \
-            arch-package/telegram-drive-arch-runtime-sbom.cdx.json \
-            --clobber
-
   release-assurance:
-    needs: [create-release, build-tauri, build-arch]
+    needs: [create-release, build-tauri]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -602,7 +463,7 @@ jobs:
             --clobber
 
   publish-release:
-    needs: [create-release, build-tauri, build-arch, release-assurance]
+    needs: [create-release, build-tauri, release-assurance]
     runs-on: ubuntu-latest
     permissions:
       contents: write

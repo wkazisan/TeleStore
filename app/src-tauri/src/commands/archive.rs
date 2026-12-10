@@ -589,7 +589,7 @@ fn read_sevenz_member<T>(
     archive: &sevenz_rust2::Archive,
     index: usize,
     validate_owner: impl Fn() -> Result<(), String>,
-    mut extract: impl FnMut(&sevenz_rust2::SevenZArchiveEntry, &mut dyn Read) -> Result<T, String>,
+    mut extract: impl FnMut(&sevenz_rust2::ArchiveEntry, &mut dyn Read) -> Result<T, String>,
 ) -> Result<T, String> {
     let target = archive
         .files
@@ -604,31 +604,35 @@ fn read_sevenz_member<T>(
     }
     let block = archive
         .stream_map
-        .file_folder_index
+        .file_block_index
         .get(index)
         .copied()
         .flatten()
         .ok_or("Missing 7z data block")?;
     let mut source = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut output = None;
-    sevenz_rust2::BlockDecoder::new(block, archive, &[], &mut source)
+    let password = sevenz_rust2::Password::empty();
+    sevenz_rust2::BlockDecoder::new(1, block, archive, &password, &mut source)
         .for_each_entries(&mut |entry, input| {
-            validate_owner().map_err(sevenz_rust2::Error::other)?;
+            validate_owner().map_err(|error| sevenz_rust2::Error::Other(error.into()))?;
             if std::ptr::eq(entry, target) {
-                output = Some(extract(entry, input).map_err(sevenz_rust2::Error::other)?);
+                output = Some(
+                    extract(entry, input)
+                        .map_err(|error| sevenz_rust2::Error::Other(error.into()))?,
+                );
                 return Ok(false);
             }
             if !entry.has_stream {
                 return Ok(true);
             }
             if entry.size > MAX_ARCHIVE_ENTRY_BYTES {
-                return Err(sevenz_rust2::Error::other(
-                    "Archive entry exceeds the extraction size limit",
+                return Err(sevenz_rust2::Error::Other(
+                    "Archive entry exceeds the extraction size limit".into(),
                 ));
             }
             let copied = std::io::copy(&mut input.take(entry.size + 1), &mut std::io::sink())?;
             if copied != entry.size {
-                return Err(sevenz_rust2::Error::other("7z entry size mismatch"));
+                return Err(sevenz_rust2::Error::Other("7z entry size mismatch".into()));
             }
             Ok(true)
         })

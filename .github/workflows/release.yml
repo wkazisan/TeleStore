@@ -151,7 +151,7 @@ jobs:
           Compare the downloaded artifact with SHA256SUMS.txt, then run:
           `gh attestation verify ./ARTIFACT --repo caamer20/Telegram-Drive`
           Inspect the verified producer workflow and tag/ref before installing.
-          Source and Arch runtime SBOMs and Sigstore bundles accompany this release.
+          Source SBOMs and Sigstore bundles accompany this release.
           NOTES
 
       - name: Create or reuse draft release
@@ -403,20 +403,9 @@ jobs:
         run: |
           mkdir -p release-assets
           gh release download "$GITHUB_REF_NAME" --dir release-assets --clobber
-          rm -f release-assets/SHA256SUMS.txt release-assets/telegram-drive-source-sbom.cdx.json release-assets/provenance.sigstore.json release-assets/sbom-attestation.sigstore.json release-assets/arch-sbom-attestation.sigstore.json
+          rm -f release-assets/SHA256SUMS.txt release-assets/telegram-drive-source-sbom.cdx.json release-assets/provenance.sigstore.json release-assets/sbom-attestation.sigstore.jso
           cp release-assurance/telegram-drive-source-sbom.cdx.json release-assets/
           node scripts/generate-checksums.cjs release-assets release-assurance/SUBJECTS.sha256
-
-      - name: Prepare the Arch package SBOM subject
-        run: |
-          set -euo pipefail
-          mapfile -t arch_packages < <(find release-assets -maxdepth 1 -type f -name 'telegram-drive-bin-*.pkg.tar.zst' -print)
-          if [[ ${#arch_packages[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one assured Arch package; found ${#arch_packages[@]}"
-            exit 1
-          fi
-          test -s release-assets/telegram-drive-arch-runtime-sbom.cdx.json
-          sha256sum "${arch_packages[0]}" > release-assurance/ARCH_SUBJECT.sha256
 
       - name: Attest release provenance
         id: provenance
@@ -431,34 +420,23 @@ jobs:
           subject-checksums: release-assurance/SUBJECTS.sha256
           sbom-path: release-assurance/telegram-drive-source-sbom.cdx.json
 
-      - name: Attest the Arch runtime SBOM
-        id: arch-sbom-attestation
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-checksums: release-assurance/ARCH_SUBJECT.sha256
-          sbom-path: release-assets/telegram-drive-arch-runtime-sbom.cdx.json
-
       - name: Verify and upload release assurance artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
           SBOM_BUNDLE: ${{ steps.sbom-attestation.outputs.bundle-path }}
-          ARCH_SBOM_BUNDLE: ${{ steps.arch-sbom-attestation.outputs.bundle-path }}
         run: |
           while IFS= read -r artifact; do
             gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY" --bundle "$PROVENANCE_BUNDLE" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done < <(find release-assets -maxdepth 1 -type f -print | sort)
           cp "$PROVENANCE_BUNDLE" release-assets/provenance.sigstore.json
           cp "$SBOM_BUNDLE" release-assets/sbom-attestation.sigstore.json
-          cp "$ARCH_SBOM_BUNDLE" release-assets/arch-sbom-attestation.sigstore.json
           node scripts/generate-checksums.cjs release-assets release-assets/SHA256SUMS.txt
           (cd release-assets && sha256sum -c SHA256SUMS.txt)
           gh release upload "$GITHUB_REF_NAME" \
             release-assets/telegram-drive-source-sbom.cdx.json \
-            release-assets/telegram-drive-arch-runtime-sbom.cdx.json \
             release-assets/provenance.sigstore.json \
             release-assets/sbom-attestation.sigstore.json \
-            release-assets/arch-sbom-attestation.sigstore.json \
             release-assets/SHA256SUMS.txt \
             --clobber
 

@@ -5,7 +5,7 @@ import { AlertTriangle, Eye, FolderInput, Link2, Loader2, Pause, Play, Trash2 } 
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { useSync } from '../../../context/SyncContext';
-import type { TelegramFolder } from '../../../types';
+import type { TelegramFolder, TopicFolder } from '../../../types';
 import type { SyncDirection, SyncPair, SyncPairStatus, SyncPreview, SyncPreviewRequest } from '../../../types/sync';
 import { previewSyncPair } from '../../../services/syncService';
 import { userFacingError } from '../../../services/userFacingError';
@@ -19,6 +19,17 @@ export function SyncSettingsPanel() {
   const [folders, setFolders] = useState<TelegramFolder[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [channelId, setChannelId] = useState<number | ''>('');
+  // Sync destination: a plain `[TD]` channel, or a topic folder inside the
+  // forum container. A topic pair carries the container id as channelId and
+  // the topic id, so the sync engine's per-subfolder topic resolution runs.
+  const [destinationKind, setDestinationKind] = useState<'channel' | 'topic'>('channel');
+  const [topicContainer, setTopicContainer] = useState<TelegramFolder | null>(null);
+  const [topicFolders, setTopicFolders] = useState<TopicFolder[]>([]);
+  const [selectedTopicPath, setSelectedTopicPath] = useState('');
+  const [containerBusy, setContainerBusy] = useState(false);
+  const [topicLoading, setTopicLoading] = useState(false);
+  const [newTopicName, setNewTopicName] = useState('');
+  const [topicCreateBusy, setTopicCreateBusy] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [direction, setDirection] = useState<SyncDirection>('upload_only');
   const [ignoreText, setIgnoreText] = useState(DEFAULT_IGNORES);
@@ -43,7 +54,10 @@ export function SyncSettingsPanel() {
   const fastScan = settings.data?.scanner === 'incremental';
   const editingPair = (pairs.data ?? []).find(pair => pair.id === editingId);
   const selectedFolder = useMemo(() => folders.find(folder => folder.id === channelId), [channelId, folders]);
-  const draftSignature = JSON.stringify([editingId, selectedPath, channelId, direction, ignoreText, propagateDeletions, pauseOnConflicts, adoptMatchingFiles]);
+  const draftSignature = JSON.stringify([editingId, selectedPath, channelId, destinationKind, selectedTopicPath, direction, ignoreText, propagateDeletions, pauseOnConflicts, adoptMatchingFiles]);
+  // A destination is missing when no channel is picked, or when a topic
+  // destination has no container yet or no topic folder picked.
+  const destinationMissing = destinationKind === 'channel' ? channelId === '' : !topicContainer || selectedTopicPath === '';
 
   useEffect(() => {
     let disposed = false;
@@ -52,6 +66,76 @@ export function SyncSettingsPanel() {
     void invoke<TelegramFolder[]>('cmd_get_enriched_folders').then(value => { if (!disposed) setFolders(value); }).catch(() => { if (!disposed) setFolders([]); });
     return () => { disposed = true; };
   }, [ownerId]);
+  // Load the forum container and its topic folders when the user picks a
+  // topic destination. The container is created on demand (below), so a
+  // first-time user sees the create action instead of an empty list. When
+  // creating a new mapping and nothing is picked yet, the first topic folder
+  // is pre-selected so the destination is never silently empty.
+  useEffect(() => {
+    if (destinationKind !== 'topic' || !ownerId) return;
+    let disposed = false;
+    setTopicLoading(true);
+    void (async () => {
+      try {
+        const container = await invoke<TelegramFolder | null>('cmd_get_forum_container', { ownerId });
+        if (disposed) return;
+        setTopicContainer(container);
+        if (container) {
+          const list = await invoke<TopicFolder[]>('cmd_list_topic_folders', { ownerId });
+          if (disposed) return;
+          setTopicFolders(list);
+          setSelectedTopicPath(current => (current === '' && list.length > 0 ? list[0].path : current));
+        } else {
+          setTopicFolders([]);
+        }
+      } catch (error) {
+        console.error('Failed to load forum topics for sync', error);
+        if (!disposed) {
+          setTopicContainer(null);
+          setTopicFolders([]);
+        }
+      } finally {
+        if (!disposed) setTopicLoading(false);
+      }
+    })();
+    return () => { disposed = true; };
+  }, [destinationKind, ownerId]);
+  // Create the private forum supergroup that holds the topic folders, then
+  // reload the topic list. This is an explicit user action: the button only
+  // appears when the user chose a topic destination and no container exists.
+  const createForumGroup = async () => {
+    if (!ownerId || containerBusy) return;
+    setContainerBusy(true);
+    try {
+      const container = await invoke<TelegramFolder>('cmd_ensure_forum_container', { ownerId });
+      setTopicContainer(container);
+      const list = await invoke<TopicFolder[]>('cmd_list_topic_folders', { ownerId });
+      setTopicFolders(list);
+      setSelectedTopicPath(current => (current === '' && list.length > 0 ? list[0].path : current));
+    } catch (error) {
+      toast.error(userFacingError(error, t));
+    } finally {
+      setContainerBusy(false);
+    }
+  };
+  // Create a topic folder right here (the container is auto-created by the
+  // backend on first use), then select it as the sync destination.
+  const createTopicFolder = async () => {
+    const name = newTopicName.trim();
+    if (!ownerId || !name || topicCreateBusy) return;
+    setTopicCreateBusy(true);
+    try {
+      const created = await invoke<TopicFolder>('cmd_create_topic_folder', { path: name, ownerId });
+      const list = await invoke<TopicFolder[]>('cmd_list_topic_folders', { ownerId });
+      setTopicFolders(list);
+      setSelectedTopicPath(created.path);
+      setNewTopicName('');
+    } catch (error) {
+      toast.error(userFacingError(error, t));
+    } finally {
+      setTopicCreateBusy(false);
+    }
+  };
   useEffect(() => {
     previewSequence.current += 1;
     setPreview(null); setPreviewError(null); setPreviewBusy(false);
@@ -61,6 +145,7 @@ export function SyncSettingsPanel() {
   const resetDraft = () => {
     previewSequence.current += 1;
     setEditingId(null); setSelectedPath(null); setChannelId('');
+    setDestinationKind('channel'); setSelectedTopicPath('');
     setDirection('upload_only'); setIgnoreText(DEFAULT_IGNORES);
     setPropagateDeletions(false); setPauseOnConflicts(true); setAdoptMatchingFiles(false); setActivateOverride(null);
     setPreview(null); setPreviewError(null); setPreviewBusy(false);
@@ -68,6 +153,15 @@ export function SyncSettingsPanel() {
   useEffect(() => { resetDraft(); setBusy(false); }, [ownerId]);
   const editPair = (pair: SyncPair) => {
     setEditingId(pair.id); setSelectedPath(pair.localPath); setChannelId(pair.channelId);
+    // A topic pair stores the container id as channelId and the topic-folder
+    // path as its label; restore the topic destination for it.
+    if (pair.topicId != null) {
+      setDestinationKind('topic');
+      setSelectedTopicPath(pair.label ?? '');
+    } else {
+      setDestinationKind('channel');
+      setSelectedTopicPath('');
+    }
     setDirection(pair.syncDirection); setIgnoreText(pair.preferences?.ignorePatterns.join('\n') ?? DEFAULT_IGNORES);
     setPropagateDeletions(pair.preferences?.propagateDeletions ?? false);
     setPauseOnConflicts(pair.preferences?.pauseOnConflicts ?? true);
@@ -81,9 +175,26 @@ export function SyncSettingsPanel() {
     if (requestOwner === currentOwner.current && typeof selected === 'string') setSelectedPath(selected);
   };
   const runPreview = async () => {
-    if (!ownerId || !selectedPath || channelId === '') return;
+    if (!ownerId || !selectedPath) return;
+    // A topic destination syncs into the forum container's topic. Resolve
+    // the topic id first; this creates the Telegram topic if it is new.
+    let topicId: number | null = null;
+    let channel: number;
+    if (destinationKind === 'topic') {
+      if (!selectedTopicPath || !topicContainer) return;
+      channel = topicContainer.id;
+      try {
+        topicId = await invoke<number>('cmd_resolve_topic_for_path', { path: selectedTopicPath, ownerId });
+      } catch (error) {
+        setPreviewError(userFacingError(error, t));
+        return;
+      }
+    } else {
+      if (channelId === '') return;
+      channel = channelId;
+    }
     const request: SyncPreviewRequest = {
-      pairId: editingId, localPath: selectedPath, channelId, syncDirection: direction,
+      pairId: editingId, localPath: selectedPath, channelId: channel, topicId, syncDirection: direction,
       preferences: { ignorePatterns: ignoreText.split(/\r?\n/).map(pattern => pattern.trim()).filter(Boolean), propagateDeletions, pauseOnConflicts, adoptMatchingFiles },
     };
     const sequence = ++previewSequence.current;
@@ -104,9 +215,14 @@ export function SyncSettingsPanel() {
       if (preview.request.pairId !== null) {
         await updatePair(preview.request, preview.reviewToken, activateAfterSave);
       } else {
-        await addPair(preview.request.localPath, preview.request.channelId, selectedFolder?.name, {
+        // A topic pair is labelled with its topic-folder path so it is
+        // recognisable in the mapping list; its topic id rides along so the
+        // sync engine resolves files into the topic.
+        const label = preview.request.topicId != null ? selectedTopicPath : selectedFolder?.name;
+        await addPair(preview.request.localPath, preview.request.channelId, label, {
           syncDirection: preview.request.syncDirection, preferences: preview.request.preferences,
           previewToken: preview.reviewToken, isActive: activateAfterSave,
+          topicId: preview.request.topicId ?? null,
         });
       }
       if (ownerId !== currentOwner.current) return;
@@ -172,17 +288,36 @@ export function SyncSettingsPanel() {
         <h4 className="text-sm font-semibold text-app-text">{editingPair ? `${t('syncPreview.edit')}: ${editingPair.label ?? editingPair.channelId}` : t('syncPreview.setup_title')}</h4>
         {editingId !== null && <button type="button" disabled={busy} onClick={resetDraft} className="quiet-control px-2 py-1 text-xs text-app-text-secondary">{t('syncPreview.cancel_edit')}</button>}
       </div>
+      <div className="flex gap-2" role="group">
+        <button type="button" disabled={busy || editingId !== null} onClick={() => setDestinationKind('channel')} aria-pressed={destinationKind === 'channel'} className={`quiet-control flex-1 border px-3 py-2 text-xs font-medium disabled:opacity-60 ${destinationKind === 'channel' ? 'border-app-accent text-app-accent' : 'border-app-border text-app-text-secondary'}`}>Channel folder</button>
+        <button type="button" disabled={busy || editingId !== null} onClick={() => setDestinationKind('topic')} aria-pressed={destinationKind === 'topic'} className={`quiet-control flex-1 border px-3 py-2 text-xs font-medium disabled:opacity-60 ${destinationKind === 'topic' ? 'border-app-accent text-app-accent' : 'border-app-border text-app-text-secondary'}`}>Topic folder</button>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <button type="button" disabled={busy || editingId !== null} onClick={() => void chooseFolder().catch(error => toast.error(userFacingError(error, t)))} className="quiet-control min-w-0 border border-app-border px-3 py-2 text-start text-xs text-app-text disabled:opacity-60" aria-label={t('settings.sync.select_folder')} title={selectedPath ?? undefined}><span className="block truncate">{selectedPath ?? t('settings.sync.add_folder')}</span></button>
-        <select value={channelId} disabled={busy || editingId !== null} onChange={event => setChannelId(event.target.value ? Number(event.target.value) : '')} aria-label={t('settings.sync.select_channel')} className="app-select quiet-control border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text disabled:opacity-60">
-          <option value="">{t('settings.sync.select_channel')}</option>{folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-          {editingPair && !folders.some(folder => folder.id === editingPair.channelId) && <option value={editingPair.channelId}>{editingPair.label ?? editingPair.channelId}</option>}
-        </select>
+        {destinationKind === 'channel' ? (
+          <select value={channelId} disabled={busy || editingId !== null} onChange={event => setChannelId(event.target.value ? Number(event.target.value) : '')} aria-label={t('settings.sync.select_channel')} className="app-select quiet-control border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text disabled:opacity-60">
+            <option value="">{t('settings.sync.select_channel')}</option>{folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+            {editingPair && !folders.some(folder => folder.id === editingPair.channelId) && <option value={editingPair.channelId}>{editingPair.label ?? editingPair.channelId}</option>}
+          </select>
+        ) : topicContainer ? (
+          <select value={selectedTopicPath} disabled={busy || editingId !== null || topicLoading} onChange={event => setSelectedTopicPath(event.target.value)} aria-label={t('common.folders')} className="app-select quiet-control border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text disabled:opacity-60">
+            {topicFolders.map(folder => <option key={folder.path} value={folder.path}>{folder.path}</option>)}
+            {editingPair && editingPair.topicId != null && selectedTopicPath !== '' && !topicFolders.some(folder => folder.path === selectedTopicPath) && <option value={selectedTopicPath}>{selectedTopicPath}</option>}
+          </select>
+        ) : (
+          <button type="button" disabled={busy || containerBusy || editingId !== null} onClick={() => void createForumGroup()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{containerBusy && <Loader2 className="h-4 w-4 animate-spin" />}{t('common.create_group')}</button>
+        )}
       </div>
-      {folders.length === 0 && editingId === null && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{t('settings.sync.no_channels')}</p>}
-      {editingId === null && (!selectedPath || channelId === '') && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{[
+      {destinationKind === 'topic' && topicContainer && topicFolders.length === 0 && !topicLoading && editingId === null && (
+        <div className="flex gap-2">
+          <input value={newTopicName} onChange={event => setNewTopicName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void createTopicFolder(); } }} disabled={busy || topicCreateBusy} placeholder={t('common.folder_name_placeholder')} aria-label={t('common.folder_name_placeholder')} className="quiet-control min-w-0 flex-1 border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text disabled:opacity-60" />
+          <button type="button" disabled={busy || topicCreateBusy || newTopicName.trim() === ''} onClick={() => void createTopicFolder()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{topicCreateBusy && <Loader2 className="h-4 w-4 animate-spin" />}{t('common.create_folder')}</button>
+        </div>
+      )}
+      {destinationKind === 'channel' && folders.length === 0 && editingId === null && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{t('settings.sync.no_channels')}</p>}
+      {editingId === null && (!selectedPath || destinationMissing) && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{[
         ...(!selectedPath ? [t('settings.sync.select_folder')] : []),
-        ...(channelId === '' ? [t('settings.sync.select_channel')] : []),
+        ...(destinationMissing ? [destinationKind === 'channel' ? t('settings.sync.select_channel') : t('common.folders')] : []),
       ].join(' • ')}</p>}
       <div>
         <label htmlFor="sync-direction" className="mb-1 block text-xs font-medium text-app-text">{t('syncPreview.mode')}</label>
@@ -206,7 +341,7 @@ export function SyncSettingsPanel() {
         <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" disabled={busy} checked={adoptMatchingFiles} onChange={event => setAdoptMatchingFiles(event.target.checked)} aria-describedby="sync-adopt-help" className="mt-1 accent-app-accent" />{t('syncPreview.adopt_matching')}</label>
         <p id="sync-adopt-help" className="mt-1 text-xs leading-5 text-app-text-tertiary">{t('syncPreview.adopt_matching_help')}</p>
       </div>
-      <button type="button" disabled={!selectedPath || channelId === '' || busy || previewBusy} onClick={() => void runPreview()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{previewBusy ? t('syncPreview.preview_loading') : t('syncPreview.preview_button')}</button>
+      <button type="button" disabled={!selectedPath || destinationMissing || busy || previewBusy} onClick={() => void runPreview()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{previewBusy ? t('syncPreview.preview_loading') : t('syncPreview.preview_button')}</button>
       {previewError && <p role="alert" className="rounded-md border border-app-danger/30 p-3 text-xs leading-5 text-app-danger">{previewError}</p>}
       {preview && <SyncPlanPreview preview={preview} />}
       <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" checked={activateAfterSave} disabled={busy} onChange={event => setActivateOverride(event.target.checked)} className="mt-1 accent-app-accent" />{t('syncPreview.start_after_save')}</label>

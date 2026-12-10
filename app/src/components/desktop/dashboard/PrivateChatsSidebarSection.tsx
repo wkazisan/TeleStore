@@ -1,4 +1,5 @@
-import { Bot, MessageCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, ChevronDown, ChevronRight, MessageCircle } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getCurrentAccountId } from '../../../services/currentAccount';
 import { usePrivateChats } from '../../../hooks/usePrivateChats';
@@ -34,6 +35,20 @@ export default function PrivateChatsSidebarSection({ activeChatId, onSelectChat 
         refetchOnWindowFocus: false,
     });
     const { privateChats, privateChatsLoading } = usePrivateChats(accountQuery.data ?? null);
+    // Collapsible dropdown, collapsed by default. Tapping the header toggles
+    // it; it also opens on its own when a private chat becomes active (so the
+    // active chat stays visible) and closes again when the user leaves the
+    // private chats for a folder.
+    const [expanded, setExpanded] = useState(false);
+    const prevActiveChatId = useRef<number | null>(null);
+    useEffect(() => {
+        if (activeChatId !== null) {
+            setExpanded(true);
+        } else if (prevActiveChatId.current !== null) {
+            setExpanded(false);
+        }
+        prevActiveChatId.current = activeChatId;
+    }, [activeChatId]);
 
     // Nothing to show while loading, on error, or when the account has no
     // 1:1 conversations: the sidebar stays exactly as before.
@@ -42,13 +57,19 @@ export default function PrivateChatsSidebarSection({ activeChatId, onSelectChat 
     return (
         <>
             <div className="my-2 h-px bg-app-border-subtle" />
-            <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
-                <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">
+            <button
+                type="button"
+                onClick={() => setExpanded(value => !value)}
+                aria-expanded={expanded}
+                className="quiet-control flex w-full items-center justify-between px-2.5 pb-1 pt-1"
+            >
+                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-app-text-tertiary">
                     <MessageCircle className="h-3.5 w-3.5" />
                     Private Chats
-                </p>
-            </div>
-            {privateChats.map(chat => {
+                </span>
+                {expanded ? <ChevronDown className="h-3.5 w-3.5 text-app-text-tertiary" /> : <ChevronRight className="h-3.5 w-3.5 text-app-text-tertiary" />}
+            </button>
+            {expanded && privateChats.map(chat => {
                 const isActive = activeChatId === chat.id;
                 return (
                     <div

@@ -213,6 +213,15 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [cardScale, setCardScale] = useState(1.0);
     const sortField: SortField = settings.fileSortField;
     const sortDirection: SortDirection = settings.fileSortDirection;
+    // The storage-insight smart views (Large, Old, Duplicates) always render
+    // as a gallery — a grid of thumbnail cards — organised by date, newest
+    // first, regardless of the folder view and sort settings. The other
+    // smart views and folder views keep the user's own settings (existing
+    // journeys rely on Recents following the global view mode).
+    const isGallerySmartView = activeSmartView === 'large' || activeSmartView === 'old' || activeSmartView === 'duplicates';
+    const effectiveViewMode = isGallerySmartView ? 'grid' : viewMode;
+    const effectiveSortField: SortField = isGallerySmartView ? 'date' : sortField;
+    const effectiveSortDirection: SortDirection = isGallerySmartView ? 'desc' : sortDirection;
     const [internalDrag, setInternalDrag] = useState<{ ownerId: string; fileIds: number[]; files: TelegramFile[]; label: string; isCurrent: () => boolean } | null>(null);
     const dragSensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -1001,12 +1010,12 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onDownloadFolder={handleDownloadFolder}
                     onClearSelection={clearSelection}
                     onUploadClick={handleManualUpload}
-                    viewMode={viewMode}
+                    viewMode={effectiveViewMode}
                     setViewMode={setViewMode}
                     cardScale={cardScale}
                     onCardScaleChange={setCardScale}
-                    sortField={sortField}
-                    sortDirection={sortDirection}
+                    sortField={effectiveSortField}
+                    sortDirection={effectiveSortDirection}
                     onSortChange={handleSortChange}
                     searchTerm={searchTerm}
                     onSearchChange={setSearchTerm}
@@ -1044,7 +1053,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     loading={search.enabled ? search.busy && !displayedFiles.length : isLoading && allFiles.length === 0}
                     error={search.enabled ? null : error}
                     showEmptyFolder={!filteringFiles && !search.enabled}
-                    viewMode={viewMode}
+                    viewMode={effectiveViewMode}
                     selectedIds={selectedIds}
                     activeFolderId={activeFolderId}
                     onFileClick={handleFileClick}
@@ -1059,8 +1068,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onRename={handleRename}
                     onFileMove={handleFileMove}
                     cardScale={cardScale}
-                    sortField={sortField}
-                    sortDirection={sortDirection}
+                    sortField={effectiveSortField}
+                    sortDirection={effectiveSortDirection}
                     onSortChange={handleSortChange}
                     onToggleFavorite={(file) => void updateActivityFlag(file, 'favorite')}
                     onTogglePinned={(file) => void updateActivityFlag(file, 'pinned')}

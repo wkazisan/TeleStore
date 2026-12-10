@@ -103,6 +103,11 @@ export async function desktopFixture(page: Page, options: {
       forumContainer: null as { id: number; name: string; parent_id: null; username: null; is_public: boolean; group_id: null; display_order: number } | null,
       holdForumContainer: options.holdForumContainer ?? false,
       autostartEnabled: options.autostartEnabled ?? true,
+      // Topic folders in the forum container's virtual tree. Creating one
+      // auto-creates the container (like the backend's ensure), so a
+      // first-time folder creation never fails for want of a container.
+      topicFolders: [] as { path: string; name: string; topic_id: number | null; missing: boolean }[],
+      nextTopicId: 2,
       releaseForumContainer: () => { state.holdForumContainer = false; releaseForumContainer?.(); },
       emit: (event: string, payload: any) => {
         for (const [id, listener] of listeners) if (listener.event === event) callbacks.get(listener.handler)?.({ id, event, payload });
@@ -203,7 +208,25 @@ export async function desktopFixture(page: Page, options: {
           // a later read finds it (the real bug was the read missing a
           // container created moments earlier).
           if (command === 'cmd_get_forum_container') return state.forumContainer;
-          if (command === 'cmd_list_topic_folders') return [];
+          if (command === 'cmd_list_topic_folders') return state.topicFolders;
+          if (command === 'cmd_create_topic_folder') {
+            // The backend creates the forum container on first use, so
+            // creating a topic folder never fails for want of a container.
+            state.forumContainer ??= { id: 77, name: 'TeleStore Forum', parent_id: null, username: null, is_public: false, group_id: null, display_order: 0 };
+            const name = String(args.path).split('/').pop() ?? String(args.path);
+            const created = { path: String(args.path), name, topic_id: null, missing: false };
+            if (!state.topicFolders.some(folder => folder.path === created.path)) state.topicFolders.push(created);
+            return created;
+          }
+          if (command === 'cmd_resolve_topic_for_path') {
+            let folder = state.topicFolders.find(item => item.path === args.path);
+            if (!folder) {
+              folder = { path: String(args.path), name: String(args.path).split('/').pop() ?? String(args.path), topic_id: null, missing: false };
+              state.topicFolders.push(folder);
+            }
+            if (folder.topic_id === null) folder.topic_id = state.nextTopicId++;
+            return folder.topic_id;
+          }
           if (command === 'cmd_ensure_forum_container') {
             if (state.holdForumContainer) await forumContainerGate;
             state.forumContainer ??= { id: 77, name: 'TeleStore Forum', parent_id: null, username: null, is_public: false, group_id: null, display_order: 0 };
@@ -230,7 +253,7 @@ export async function desktopFixture(page: Page, options: {
             operations: [], pauseReasons: [], warnings: [],
           };
           if (command === 'cmd_add_sync_pair') {
-            const pair = { id: state.sync.pairs.length + 1, localPath: args.localPath, channelId: args.channelId, folderKey: String(args.channelId), label: args.label ?? null, syncDirection: args.syncDirection, isActive: args.isActive, createdAt: 1_790_000_000, accountOwner: args.ownerId, preferences: args.preferences };
+            const pair = { id: state.sync.pairs.length + 1, localPath: args.localPath, channelId: args.channelId, topicId: args.topicId ?? null, folderKey: String(args.channelId), label: args.label ?? null, syncDirection: args.syncDirection, isActive: args.isActive, createdAt: 1_790_000_000, accountOwner: args.ownerId, preferences: args.preferences };
             state.sync.pairs.push(pair);
             return pair;
           }

@@ -8,7 +8,7 @@
 
 [Download TeleStore for Windows](https://github.com/wkazisan/TeleStore/releases/latest)
 
-[Download for Windows](https://github.com/wkazisan/TeleStore/releases/download/dev-4.2.1-telestore-1/TeleStore_4.2.1_x64-setup.exe)
+[Download for Windows](https://github.com/wkazisan/TeleStore/releases/download/dev-0.1.3-telestore-1/TeleStore_0.1.3_x64-setup.exe)
 
 </div>
 

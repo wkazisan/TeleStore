@@ -1,3 +1,24 @@
+## [0.1.3] - 2026-12-10
+
+### Forum folders and Folder Sync
+
+- Creating a topic folder now creates the private TeleStore forum group in Telegram on first use, so a fresh account is no longer stuck with a dead "Folder is empty" state. Opening or listing the app still never creates it — only an explicit folder creation does.
+- Folder Sync can now target a topic folder inside the forum group, not only a `[TD]` channel. Pick **Folders** as the destination in the sync form; if the forum group does not exist yet, create it there first. A topic mapping is labelled with its topic-folder path, and the sync engine resolves files into the topic. Plain `[TD]` channel mappings work exactly as before.
+- When creating a topic folder or the forum group fails, the app now shows the specific reason instead of the generic "The operation could not be completed" message.
+
+### Sidebar
+
+- **Private Chats** is now a collapsible dropdown, collapsed by default. Tap the header to expand it and see the private chats; tap again to collapse it. It also opens on its own when a private chat becomes active and closes again when you leave the private chats for a folder.
+- Sidebar labels and list text are larger and easier to read.
+
+### Smart views
+
+- Large files, Old files and Duplicates now always display as a gallery — a grid of thumbnail cards organised by date, newest first — instead of a plain list. Folder views and the other smart views (Recents, Favourites, Pinned, Offline) keep your own grid/list and sort settings.
+
+### Version
+
+- The app version is now **0.1.3** (previously 4.2.1, the upstream number). Download links and the release check follow the new number.
+
 ## [4.2.1] - 2026-11-29
 
 ### Upload order

@@ -50,6 +50,13 @@
   --color-telegram-glass-border: var(--color-app-text);
 }
 
+/* Main sidebar: larger, easier-to-read labels and list text. Scoped to the
+   sidebar only — the rest of the app keeps the standard UI text size. */
+.app-sidebar {
+  --text-ui: 0.9375rem;
+  --text-ui--line-height: 1.375rem;
+}
+
 /* Light Theme Overrides */
 :root.light {
   --color-app-canvas: #f5f5f2;

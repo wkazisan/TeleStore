@@ -1482,7 +1482,10 @@ pub async fn cmd_get_forum_container(
 }
 
 /// Create a topic folder in the index only. The Telegram topic itself is
-/// created lazily, when the folder's first file arrives.
+/// created lazily, when the folder's first file arrives. Creating a folder
+/// is an explicit user action, so the forum container is created on first
+/// use here — a fresh account must not be stuck with a dead "Folder is
+/// empty" state. (Only opening/listing the app never creates it.)
 #[tauri::command]
 pub async fn cmd_create_topic_folder(
     path: String,
@@ -1493,12 +1496,13 @@ pub async fn cmd_create_topic_folder(
     let account = file_mutation_account(&app, owner_id.as_deref())?;
     let _lock = FOLDER_OPERATIONS.lock().await;
     let client = folder_client(state.inner(), &account).await?;
-    let Some((container, peer)) = forum_container_if_exists(&client, &state.peer_cache).await?
-    else {
-        return Err(
-            "There is no forum container yet; create it before adding a topic folder".into(),
-        );
-    };
+    let container =
+        crate::forum_topics::ensure_forum_container(&client, &state.peer_cache, &account)
+            .await
+            .map_err(|error| {
+                format!("Could not create the TeleStore forum group in Telegram: {error}")
+            })?;
+    let peer = resolve_peer(&client, Some(container.id), &state.peer_cache).await?;
     crate::forum_topics::create_topic_folder(&client, &peer, &account, container.id, &path).await
 }
 

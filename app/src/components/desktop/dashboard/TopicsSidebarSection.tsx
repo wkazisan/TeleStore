@@ -82,7 +82,7 @@ export default function TopicsSidebarSection({
         <>
             <div className="my-2 h-px bg-app-border-subtle" />
             <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
-                <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-app-text-tertiary">
                     <MessagesSquare className="h-3.5 w-3.5" />
                     {t('common.folders')}
                 </p>

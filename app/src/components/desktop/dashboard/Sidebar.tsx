@@ -207,7 +207,7 @@ export function Sidebar({
 
     return (
         <aside 
-            className="flex shrink-0 flex-col border-e border-app-border-subtle bg-app-sidebar transition-[width] duration-[var(--motion-slow)]"
+            className="app-sidebar flex shrink-0 flex-col border-e border-app-border-subtle bg-app-sidebar transition-[width] duration-[var(--motion-slow)]"
             style={{ width: settings.sidebarCollapsed ? quietMetrics.sidebarWidth.collapsed : quietMetrics.sidebarWidth.expanded }}
             onClick={e => e.stopPropagation()}
         >
@@ -387,7 +387,7 @@ export function Sidebar({
                         ['pinned', Pin, t('common.pinned')],
                         ['offline', Database, t('common.offline_files')],
                     ] as const).map(renderSmartViewButton)}
-                    {!settings.sidebarCollapsed && <p className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{t('common.storage_insights')}</p>}
+                    {!settings.sidebarCollapsed && <p className="px-2.5 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-app-text-tertiary">{t('common.storage_insights')}</p>}
                     {([
                         ['large', FileWarning, t('common.large_files')],
                         ['old', CalendarClock, t('common.old_files')],
